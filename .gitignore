@@ -1,0 +1,11 @@
+# Maestro runtime state — generated per session, never committed
+.omc/
+.claude/
+scripts/.omc/
+scripts/.claude/
+
+# OS / editor cruft
+.DS_Store
+Thumbs.db
+*.log
+node_modules/
