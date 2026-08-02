@@ -2569,10 +2569,9 @@ ${solutions.map((s) => `- ${s}`).join("\n") || "- (none)"}
 `;
 }
 
-function knowledgeCmd(args) {
+async function knowledgeCmd(args) {
   const [op, ...rest] = args;
-  if (op === "record") {
-    const f = parseFlags(rest);
+  if (op === "record") {    const f = parseFlags(rest);
     const symptoms = f.symptoms || "";
     const rootCause = f["root-cause"] || "";
     const rec = {
@@ -2637,6 +2636,23 @@ function knowledgeCmd(args) {
       const cur = seen.get(r.id);
       if (cur) { cur.score += r.score; }
       else { seen.set(r.id, { id: r.id, doc: r.doc, score: r.score }); }
+    }
+    // Dense fusion (SF-3): boost top BM25 candidates by embedding cosine when configured.
+    // BM25 stays primary; dense is a semantic bonus (synonyms, paraphrases).
+    if (scored.length && (process.env.AIBOX_EMBEDDING_KEY || process.env.ANTHROPIC_AUTH_TOKEN)) {
+      try {
+        const top = scored.slice(0, 5);
+        const vecs = await embedRemote([query, ...top.map((r) => r.doc.text)]);
+        if (vecs && vecs.length === top.length + 1) {
+          const qv = vecs[0];
+          const dens = top.map((r, i) => ({ id: r.id, c: cosine(qv, vecs[i + 1]) }));
+          const maxC = Math.max(0.0001, ...dens.map((x) => x.c));
+          for (const x of dens) {
+            const cur = seen.get(x.id);
+            if (cur) cur.score += (x.c / maxC) * 10; // dense similarity adds up to +10
+          }
+        }
+      } catch { /* dense is a bonus — BM25 still primary */ }
     }
     const now = Date.now();
     const LAMBDA = 0.01 / (30 * 864e5); // ~half-life 30d for 0.01
@@ -3031,6 +3047,80 @@ function harnessCompare() {
   }
   const blocked = gates.filter((g) => g.block).length > 0;
   return { ok: !blocked, significance, passK: +passK.toFixed(3), gates };
+}
+
+// LLM-output golden layer (Piece 1): grade the ARTIFACT produced by a real agent run,
+// not just the deterministic route. grader.mjs receives the artifact path as argv.
+function harnessEval({ golden, artifact }) {
+  const gDir = join(GOLDEN_DIR, golden);
+  const graderPath = join(gDir, "grader.mjs");
+  if (!existsSync(graderPath)) return { error: `no grader for golden '${golden}'` };
+  if (!artifact || !existsSync(artifact)) return { error: `artifact not found: ${artifact}` };
+  const gr = spawnSync(process.execPath, [graderPath, artifact], { encoding: "utf8" });
+  const rec = { ts: Date.now(), golden, layer: "llm-output", artifact, pass: gr.status === 0, detail: (gr.stdout || gr.stderr || "").trim().slice(0, 300) };
+  appendFileSync(EVAL_FILE, JSON.stringify(rec) + "\n", "utf8");
+  return rec;
+}
+
+// SF-5 self-improving loop: failures captured from real flows → import as golden fixtures.
+const EVAL_ASSETS_DIR = join(STATE_DIR, "eval-assets");
+function assetCapture({ flow, evidence }) {
+  mkdirSync(EVAL_ASSETS_DIR, { recursive: true });
+  const file = join(EVAL_ASSETS_DIR, `${Date.now()}-fail.json`);
+  writeFileSync(file, JSON.stringify({ ts: Date.now(), flow, evidence: String(evidence || "").slice(0, 2000), anonymized: true }, null, 2), "utf8");
+  return { captured: file };
+}
+function assetImport() {
+  if (!existsSync(EVAL_ASSETS_DIR)) return { imported: [] };
+  const files = readdirSync(EVAL_ASSETS_DIR).filter((f) => f.endsWith("-fail.json"));
+  const imported = [];
+  for (const f of files) {
+    try {
+      const a = JSON.parse(readFileSync(join(EVAL_ASSETS_DIR, f), "utf8"));
+      const id = `900-asset-${Date.now()}`;
+      const d = join(GOLDEN_DIR, id);
+      mkdirSync(d, { recursive: true });
+      writeFileSync(join(d, "task.txt"), String(a.evidence || "").slice(0, 200), "utf8");
+      writeFileSync(join(d, "spec.md"), `# Asset golden (from failure)\nSource flow: ${a.flow || "?"}\n`, "utf8");
+      // grader stub: implement per failure — a regression test that must FAIL until fixed.
+      writeFileSync(join(d, "grader.mjs"), "// grader: implement per failure — this golden guards a past failure\nprocess.exit(1);\n", "utf8");
+      imported.push({ asset: f, golden: id });
+    } catch { /* skip corrupt */ }
+  }
+  return { imported };
+}
+
+// Adversarial review node (Piece 2 / Task 16): the commander hands the brief to a
+// sub-agent that tries to BREAK the work; verdict ACCEPTs only when 0 findings survive.
+function reviewCmd(args) {
+  const sub = args[0];
+  if (sub === "adversarial") {
+    const f = parseFlags(args.slice(1));
+    const brief = [
+      `You are an ADVERSARIAL reviewer. Goal: BREAK this work, not approve it.`,
+      `1. Read the diff${f.diff ? ` since ${f.diff}` : ""} + the tests.`,
+      `2. Attack the tests: find cases that are trivial, assert-nothing, or pass regardless of behavior.`,
+      `3. Attack the code: find a concrete input that crashes / returns wrong result / violates the spec, that the tests MISS.`,
+      `4. Report each finding as: (a) concrete failing input, (b) why current tests didn't catch it, (c) severity.`,
+      `5. If you cannot break it after serious effort, say so with the attacks you tried.`,
+      `Do NOT say 'looks good' unless you genuinely tried and failed to break it.`,
+    ].join("\n");
+    print({ role: "ADVERSARIAL_REVIEWER", brief, files: (f.files || "").split(",").filter(Boolean) });
+    return;
+  }
+  if (sub === "verdict") {
+    const f = parseFlags(args.slice(1));
+    const file = f.findings;
+    if (!file || !existsSync(file)) { print({ error: "review verdict --findings <file>" }); process.exitCode = 2; return; }
+    const src = readFileSync(file, "utf8");
+    let count = 0;
+    try { const j = JSON.parse(src); count = Array.isArray(j) ? j.length : (j.findings ? j.findings.length : (j.count || 0)); }
+    catch { count = src.trim().split("\n").filter((l) => /^[-*]?\s*(finding|\[[A-Z]+\])/i.test(l)).length; }
+    print({ decision: count > 0 ? "BOUNCE" : "ACCEPT", findings: count, note: count > 0 ? "adversarial findings exist → fixer handles them" : "0 findings after adversarial attack → accept" });
+    return;
+  }
+  print({ error: `unknown review op '${sub}'`, ops: ["adversarial", "verdict"] });
+  process.exitCode = 2;
 }
 
 // ---------------------------------------------------------------------------
@@ -6014,13 +6104,14 @@ switch (sub) {
   case "sensors": sensorsCmd(rest); break;
   case "brief": briefCmd(rest); break;
   case "lessons": lessonsCmd(rest); break;
-  case "knowledge": knowledgeCmd(rest); break;
+  case "knowledge": await knowledgeCmd(rest); break;
   case "trajectory": trajectoryCmd(rest); break;
   case "plan": planCmd(rest); break;
   case "verify": verifyCmd(rest); break;
   case "git": gitEnsureCmd(rest); break;
   case "loop": loopCmd(rest); break;
   case "graph": graphCmd(rest); break;
+  case "review": reviewCmd(rest); break;
   case "eval": evalCmd(rest); break;
   case "story": storyCmd(rest); break;
   case "audit": auditCmd(); break;
@@ -6126,6 +6217,9 @@ switch (sub) {
     if (sub === "trend") { print(harnessTrend()); break; }
     if (sub === "baseline") { print(harnessBaseline()); break; }
     if (sub === "compare") { const r = harnessCompare(); print(r); if (r.error) process.exitCode = 2; else if (!r.ok) process.exitCode = 1; break; }
+    if (sub === "eval") { const r = harnessEval({ golden: fl.golden, artifact: fl.artifact }); print(r); if (r.error) process.exitCode = 2; else if (!r.pass) process.exitCode = 1; break; }
+    if (sub === "asset-capture") { print(assetCapture({ flow: fl.flow, evidence: fl.fail })); break; }
+    if (sub === "asset-import") { print(assetImport()); break; }
     if (sub !== "scaffold") {
       print({ error: `unknown harness subcommand: "${sub}"`, usage: "maestro harness <run|trend|baseline|compare|scaffold>" });
       process.exitCode = 2;

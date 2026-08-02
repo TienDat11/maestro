@@ -1080,3 +1080,40 @@ describe("v9 graph + lanes", () => {
     assert.ok(lanes.includes("DEEP_SEARCH"), "DEEP_SEARCH lane missing");
   });
 });
+
+// ---- v9: LLM-output golden layer + adversarial review + SF-5 eval-assets ----
+describe("v9 llm-eval layer + adversarial review + eval-assets", () => {
+  test("harness eval grades an LLM-output artifact (not just route)", () => {
+    const { stateDir } = runFresh(["harness", "eval"]);
+    const good = join(stateDir, "good.patch");
+    writeFileSync(good, "recount from Flyway ground truth\n", "utf8");
+    const ok = JSON.parse(runWith(stateDir, ["harness", "eval", "--golden", "004-fix-recount", "--artifact", good]).stdout);
+    assert.equal(ok.layer, "llm-output", "must record as llm-output layer");
+    assert.equal(ok.pass, true, "good artifact must pass");
+    const bad = join(stateDir, "bad.patch");
+    writeFileSync(bad, "nothing here\n", "utf8");
+    const no = JSON.parse(runWith(stateDir, ["harness", "eval", "--golden", "004-fix-recount", "--artifact", bad]).stdout);
+    assert.equal(no.pass, false, "bad artifact must fail");
+  });
+
+  test("review adversarial emits a break-it brief; verdict BOUNCEs on findings", () => {
+    const { stateDir } = runFresh(["review", "adversarial"]);
+    const brief = JSON.parse(runWith(stateDir, ["review", "adversarial", "--diff", "HEAD", "--files", "a.js,b.js"]).stdout);
+    assert.equal(brief.role, "ADVERSARIAL_REVIEWER");
+    assert.ok(/BREAK this work/i.test(brief.brief), "brief must be adversarial");
+    const findings = join(stateDir, "findings.json");
+    writeFileSync(findings, '[{"input":"x","why":"tests miss it","severity":"high"}]', "utf8");
+    assert.equal(JSON.parse(runWith(stateDir, ["review", "verdict", "--findings", findings]).stdout).decision, "BOUNCE");
+    writeFileSync(findings, "[]", "utf8");
+    assert.equal(JSON.parse(runWith(stateDir, ["review", "verdict", "--findings", findings]).stdout).decision, "ACCEPT");
+  });
+
+  test("harness asset-capture + asset-import converts a failure into a golden fixture", () => {
+    const { stateDir } = runFresh(["harness", "asset-import"]);
+    const cap = JSON.parse(runWith(stateDir, ["harness", "asset-capture", "--flow", "F1", "--fail", "test failed: phantom table"]).stdout);
+    assert.ok(cap.captured, "failure must be captured");
+    const imp = JSON.parse(runWith(stateDir, ["harness", "asset-import"]).stdout);
+    assert.equal(imp.imported.length, 1, "failure must import as a golden");
+    assert.ok(imp.imported[0].golden.startsWith("900-asset-"), "imported golden must be namespaced");
+  });
+});
