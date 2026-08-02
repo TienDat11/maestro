@@ -1244,9 +1244,13 @@ describe("v9 semantic bash + two-axis review", () => {
     const file = join(proj, "src", "app.ts");
     writeFileSync(file, "x", "utf8");
     try {
-      // no model field → 'unknown' main session; cwd = the project → Edit allowed
+      // Read records the file, then Edit is allowed — the regression: BEFORE this fix,
+      // even after a Read, an Edit in a real project was DENIED because the non-opus
+      // gate only trusted the skill root (canonicalWritePath failed for any cwd file).
+      const rd = evaluateHook({ tool_name: "Read", cwd: proj, tool_input: { file_path: file } });
+      assert.equal(rd.decision, "allow", "Read in project cwd must be allowed");
       const d1 = evaluateHook({ tool_name: "Edit", cwd: proj, tool_input: { file_path: file } });
-      assert.equal(d1.decision, "allow", "Edit in project cwd must be allowed for main session");
+      assert.equal(d1.decision, "allow", "Edit in project cwd after Read must be allowed for main session");
       // Write of a NEW file in the project is allowed without a prior Read
       const d2 = evaluateHook({ tool_name: "Write", cwd: proj, tool_input: { file_path: join(proj, "src", "new.ts"), content: "n" } });
       assert.equal(d2.decision, "allow", "Write of new file in project cwd must be allowed");
