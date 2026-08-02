@@ -118,6 +118,7 @@ selection samples from the posterior (explore) vs argmax (exploit). Real RL (ban
 ```
 node maestro.mjs knowledge record --family <F> --symptoms … --root-cause … --solution …
 node maestro.mjs knowledge suggest "<problem>"    # BM25 → dense → RERANK → top candidates
+node maestro.mjs knowledge ingest-web --symptoms "<problem>" --title <T> --url <U> --solution <sol> [--root-cause <rc>]
 node maestro.mjs knowledge distill                # recent trajectories → knowledge docs
 node maestro.mjs knowledge list | index | status | search | rerank
 ```
@@ -128,6 +129,14 @@ node maestro.mjs knowledge list | index | status | search | rerank
 - This is the cross-project reuse loop: a bug fixed in project A surfaces ranked for
   the same bug in project B — no re-research from scratch. Models are configured in
   one place: `scripts/maestro-config.mjs`.
+- **v9.3 — google_search auto-fallback (MANDATORY when retrieval is stale/empty):**
+  `knowledge suggest` returns `stale:true` (no match, or every candidate older than
+  90 days) with a `webQuery` and a `fallback` directive. When that fires, the commander
+  MUST run google_search (`mcp__aibox__google_search` or `WebSearch`) instead of
+  re-researching from scratch, then write the finding back with
+  `knowledge ingest-web` — which creates a **fresh** web-sourced record (`source:"web"`,
+  `ts:now`) so the next `suggest` for the same problem is `stale:false`. Provenance
+  matters: `source` distinguishes internal (`flow`) vs web evidence.
 
 ## 8. Commander Reliability (PLAN lane)
 

@@ -1,69 +1,77 @@
-# Context Engineering
+# Hooks Engine (maestro v9.3)
 
-## Source: hooks-engine.md
----
-
-# Hooks Engine (maestro v8)
-
-Maestro v8 ships a Claude Code **PreToolUse** hook that enforces tier discipline:
-Opus hard-blocked from code editing, Sonnet blocked from writing plan/lessons files,
-Haiku blocked from editing test files. The hook is installable, idempotent, and auditable.
-
-## Purpose
-
-Cost discipline made structural. v2 relied on a soft rule in SKILL.md which was
-routinely violated. v3+ enforces rules at the tool-call level — every tool call
-is gated, every denial cites the reason, every override is logged.
+Maestro installs **four** Claude Code hooks from `hooks/`:
+`PreToolUse` (gate), `PostToolUse` (context-friendly bookkeeping), `PreCompact`
+(state snapshot), `SessionStart` (resume re-onboarding). Installable, idempotent,
+auditable. Every hook command path is written **forward-slash** (`C:/…`) — the
+harness shell layer on Windows strips backslashes out of `C:\…` and breaks the
+command with MODULE_NOT_FOUND (FIX 2026-08-03).
 
 ## Install / uninstall / status
 
 ```bash
-maestro.mjs hook install      # writes ~/.claude/settings.json
-maestro.mjs hook status       # reports whether installed
-maestro.mjs hook uninstall    # removes the maestro entry only
+node maestro.mjs hook install      # writes ~/.claude/settings.json (backs up first)
+node maestro.mjs hook status       # preToolUse / postToolUse / preCompact / sessionStart
+node maestro.mjs hook uninstall    # removes the maestro entries only, preserves others
 ```
 
-`install` is **idempotent**. `uninstall` removes only entries with
-`matcher: "model=opus"` — other tool hooks are preserved.
+## PreToolUse — the gate (v9.3)
 
-## Opus whitelist (escalation tier)
+Fires on `Read|Glob|Grep|Bash|Agent|Task|Edit|Write|MultiEdit|NotebookEdit`.
 
-| Tool | Verdict | Notes |
-|------|---------|-------|
-| `Read`, `Glob`, `Grep` | ALLOW | Every path |
-| `Bash` | ALLOW if matches safe patterns | Checks dangerous metachar patterns first |
-| `Edit` / `Write` / `MultiEdit` / `NotebookEdit` | ALLOW only for `.omc/maestro/context/plan-*.md`, `lessons.json`, `state.json` | else DENY |
-| `Agent` / `Task` | DENY if `input.model === "opus"` | No opus-spawning-opus |
-| anything else | ALLOW (default) | |
+The critical v9.3 fix: **the PreToolUse input has NO `model` field** (docs:
+`session_id, transcript_path, cwd, permission_mode, hook_event_name, tool_name,
+tool_input, tool_use_id`), so the main session arrives as `model='unknown'`. The old
+gate only trusted the skill root for writes → every Edit/Write in a real project was
+DENIED ("all tools broke"). The trust set is now **skill root + the current project
+cwd** (from the hook input).
 
-## Sonnet path rules (commander tier)
+| Check | Verdict |
+|-------|---------|
+| Dangerous bash (metachars, `$()`, `2>&1`) | DENY (all) |
+| Semantic danger (`find -exec rm`, `curl -o /etc`, `dd` to raw disk) | DENY (all) |
+| Spawn contract: Agent/Task needs `subagent_type` OR a valid `model` literal; opus-spawning-opus | DENY (all) |
+| AI-author lines in `git commit` | DENY (all) |
+| Compiled constraints from verified lessons | DENY (all) |
+| Write outside skill root + project cwd | DENY (all) |
+| Haiku → test files (`tests/`, `*.test.*`) | DENY (haiku lane) |
+| Sonnet → `plan-*.md` / `lessons.json` | DENY (sonnet lane) |
+| Read-before-edit (file exists but not Read) | DENY (all, **except** `bypassPermissions`/`dontAsk`) |
 
-| Tool | Verdict |
-|------|---------|
-| `Edit` / `Write` to `plan-*.md` or `lessons.json` | DENY (Opus-owned paths) |
-| All other writes | ALLOW |
+Reads are recorded in `.omc/maestro/read-trace.json` (honours `MAESTRO_STATE_DIR`;
+absolutized + slash-normalized so a relative `src/x.ts` and an absolute
+`C:/…/src/x.ts` collide). Override flag `__maestro_allow_override` logs to
+`interventions.jsonl`.
 
-## Haiku path rules (executor tier)
+## PostToolUse — context-friendly hands (v9.3, NEW)
 
-| Tool | Verdict |
-|------|---------|
-| `Edit` / `Write` to `tests/`, `__tests__/`, `spec/`, `*.test.*`, `*.spec.*` | DENY (Sonnet/Opus owns tests) |
-| All other writes | ALLOW |
+Fires on `Bash|Read|Write|Edit|MultiEdit|NotebookEdit`. **Never blocks; always exit 0.**
+1. After a successful `Write`/`Edit`, records the path as **read** → a follow-up Edit
+   is not falsely blocked by the read-before-edit guard ("edit the file you just wrote").
+2. Appends a compact `{ts, tool, target}` line to `.omc/maestro/tool-log.jsonl` for
+   `audit`/learning (target truncated to 160 chars).
 
-## Bash safety
+This is the ai-agent-book idea made concrete: good hands (hooks) let the head (the
+model) keep a small, honest context.
 
-Dangerous patterns blocked for all tiers: `;`, `&`, `|`, `` ` ``, `$()`, `2>&1`,
-subshells, process substitution, backslash continuation. Safe patterns allowed:
-`node maestro.mjs`, `git log|status|diff|show`, `ls`, `cat`, `grep`, `find`, `cd`, `pwd`, `head`, `tail`, `wc`, `stat`.
+## PreCompact — snapshot before compaction (v9.3)
 
-## Override
+Writes `.omc/maestro/compact-snapshot.json` with: state run-card (flow, cursor,
+nodeStatus), drive-evidence + artifact manifests (names only, never inlines content),
+top lessons, **step-quality summary** (avgScore + weakest step from the drive history —
+the PRM analog), trajectory tail, and prunes the stale read-trace. Never blocks
+compaction (exit 0, decision approve; on failure still approves).
 
-For rare legitimate cases, set `__maestro_allow_override: true` in call metadata.
-The hook logs to `interventions.jsonl`. Audit that file for override history.
+## SessionStart — resume re-onboarding (v9.3)
+
+On `compact` resume injects `additionalContext`: verified constraints in effect,
+active flow + cursor + progress, and the **weakest-step reflection** from the
+snapshot — so the resumed session knows exactly what to re-run before advancing.
 
 ## Audit
 
-`interventions.jsonl` is append-only. Read with `maestro.mjs intervention list`.
+`interventions.jsonl` (override log) and `tool-log.jsonl` (tool usage) are
+append-only. Read with `node maestro.mjs audit`.
 
 
 ## Source: ly-tri-truoc-ap-luc.md
