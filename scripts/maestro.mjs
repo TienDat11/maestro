@@ -2461,6 +2461,7 @@ const CONSTRAINTS_FILE = process.env.MAESTRO_STATE_DIR
   : join(SKILL_ROOT, "constraints", "constraints.json");
 const TRAJ_DIR = join(STATE_DIR, "trajectories");
 const GOLDEN_DIR = join(SKILL_ROOT, "fixtures", "golden");
+const GOLDEN_ASSETS_DIR = join(STATE_DIR, "golden-assets"); // state-local asset goldens (SF-5)
 
 function loadKnowledgeTasks() {
   if (!existsSync(KNOWLEDGE_TASKS)) return [];
@@ -2981,10 +2982,15 @@ function trajectoryCmd(args) {
 // run/trend/baseline/compare. Deterministic: route pipeline only (no LLM spawn).
 // ---------------------------------------------------------------------------
 function harnessRun(filter) {
-  const dirs = existsSync(GOLDEN_DIR) ? readdirSync(GOLDEN_DIR).filter((d) => !filter || d.includes(filter)).filter((d) => !existsSync(join(GOLDEN_DIR, d, ".eval"))) : [];
+  const dirs = [];
+  if (existsSync(GOLDEN_DIR)) dirs.push(...readdirSync(GOLDEN_DIR).map((d) => join(GOLDEN_DIR, d)));
+  if (existsSync(GOLDEN_ASSETS_DIR)) dirs.push(...readdirSync(GOLDEN_ASSETS_DIR).map((d) => join(GOLDEN_ASSETS_DIR, d)));
+  const selected = dirs
+    .filter((gDir) => !existsSync(join(gDir, ".eval")))          // skip LLM-output eval goldens
+    .filter((gDir) => !filter || basename(gDir).includes(filter)); // name filter
   const results = [];
-  for (const d of dirs) {
-    const gDir = join(GOLDEN_DIR, d);
+  for (const gDir of selected) {
+    const d = basename(gDir);
     const taskPath = join(gDir, "task.txt");
     const graderPath = join(gDir, "grader.mjs");
     if (!existsSync(taskPath) || !existsSync(graderPath)) continue;
@@ -3078,7 +3084,8 @@ function assetImport() {
     try {
       const a = JSON.parse(readFileSync(join(EVAL_ASSETS_DIR, f), "utf8"));
       const id = `900-asset-${Date.now()}`;
-      const d = join(GOLDEN_DIR, id);
+      // State-local golden dir (SF-5) — never pollutes the committed fixtures/ in tests.
+      const d = join(GOLDEN_ASSETS_DIR, id);
       mkdirSync(d, { recursive: true });
       writeFileSync(join(d, "task.txt"), String(a.evidence || "").slice(0, 200), "utf8");
       writeFileSync(join(d, "spec.md"), `# Asset golden (from failure)\nSource flow: ${a.flow || "?"}\n`, "utf8");
