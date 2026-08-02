@@ -32,8 +32,11 @@ The critical v9.3 fix: **the PreToolUse input has NO `model` field** (docs:
 `session_id, transcript_path, cwd, permission_mode, hook_event_name, tool_name,
 tool_input, tool_use_id`), so the main session arrives as `model='unknown'`. The old
 gate only trusted the skill root for writes → every Edit/Write in a real project was
-DENIED ("all tools broke"). The trust set is now **skill root + the current project
-cwd** (from the hook input).
+DENIED ("all tools broke"). The fix: **main-session (`'unknown'`) is NOT path-contained**
+— only read-before-edit + the safety gates apply (Claude Code's own permission system
+guards paths, and without a `model` field the hook can't tell main from subagent).
+Path containment (`[skill root + cwd]`) + lane blocks apply only to declared lane
+models (`haiku*`/`sonnet*`).
 
 | Check | Verdict |
 |-------|---------|
@@ -42,7 +45,7 @@ cwd** (from the hook input).
 | Spawn contract: Agent/Task needs `subagent_type` OR a valid `model` literal; opus-spawning-opus | DENY (all) |
 | AI-author lines in `git commit` | DENY (all) |
 | Compiled constraints from verified lessons | DENY (all) |
-| Write outside skill root + project cwd | DENY (all) |
+| Write outside skill root + project cwd | DENY (lane models only) |
 | Haiku → test files (`tests/`, `*.test.*`) | DENY (haiku lane) |
 | Sonnet → `plan-*.md` / `lessons.json` | DENY (sonnet lane) |
 | Read-before-edit (file exists but not Read) | DENY (all, **except** `bypassPermissions`/`dontAsk`) |
