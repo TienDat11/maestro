@@ -266,32 +266,43 @@ function evaluate(call) {
   }
 
   const isOpus = OPUS_MODELS.has(model);
-
-  // Non-Opus tiers are gated by lighter path rules (v5.1). v9.3: the trust set is
-  // "skill root + current project cwd" so the main session (model='unknown') can edit
-  // its own project; lane models (haiku/sonnet) keep their specific file blocks.
+  // v9.3: the real Claude Code input has no `model` field, so main-session AND
+  // subagent tool calls both arrive as model='unknown'. We cannot distinguish them,
+  // so path containment must NOT apply to 'unknown' — the main session legitimately
+  // edits project files, ~/.claude config, memory, and skills. Claude Code's own
+  // permission system guards dangerous paths; the hook's job here is the quality
+  // guard (read-before-edit) + the shared safety gates above. Containment and lane
+  // blocks only apply when a real lane model (haiku*/sonnet*) is declared.
+  const isLaneModel = model.startsWith('haiku') || model.startsWith('sonnet');
   if (!isOpus) {
     const filePath = normalizePath(input.file_path || input.path || input.notebook_path || '');
     const isWriteTool = tool === 'Edit' || tool === 'Write' || tool === 'MultiEdit' || tool === 'NotebookEdit';
     if (isWriteTool) {
-      const canonical = canonicalWritePath(filePath, roots);
-      // 1) containment: inside the skill root OR the current project cwd.
-      if (filePath && !canonical) {
-        return { decision: 'deny', reason: `${model} cannot write outside trusted roots (maestro skill root or current project cwd): ${filePath}` };
-      }
-      // 2) lane-specific file blocks — only for real lane models.
-      if (model.startsWith('haiku') && HAIKU_BLOCKED_PATH_PATTERNS.some((re) => re.test(normalizePath(filePath)))) {
-        return { decision: 'deny', reason: `haiku cannot edit test files: ${filePath}` };
-      }
-      if (model.startsWith('sonnet') && SONNET_BLOCKED_PATH_PATTERNS.some((re) => re.test(normalizePath(filePath)))) {
-        return { decision: 'deny', reason: `sonnet cannot write opus plan/lessons: ${filePath}` };
-      }
-      // 3) read-before-edit guard — skip only when the user explicitly bypassed permissions.
-      if (canonical && existsSync(canonical) && !ALWAYS_ALLOW_WRITE_PATTERNS.some((re) => re.test(normalizePath(filePath))) && !isBypass && !wasRead(canonical)) {
-        return { decision: 'deny', reason: `${model} cannot edit '${filePath}' without prior Read. Use Read tool first, then retry.` };
+      // 1) containment + lane blocks — only for declared lane models.
+      if (isLaneModel) {
+        const canonical = canonicalWritePath(filePath, roots);
+        if (filePath && !canonical) {
+          return { decision: 'deny', reason: `${model} cannot write outside trusted roots (maestro skill root or current project cwd): ${filePath}` };
+        }
+        if (model.startsWith('haiku') && HAIKU_BLOCKED_PATH_PATTERNS.some((re) => re.test(normalizePath(filePath)))) {
+          return { decision: 'deny', reason: `haiku cannot edit test files: ${filePath}` };
+        }
+        if (model.startsWith('sonnet') && SONNET_BLOCKED_PATH_PATTERNS.some((re) => re.test(normalizePath(filePath)))) {
+          return { decision: 'deny', reason: `sonnet cannot write opus plan/lessons: ${filePath}` };
+        }
+        // read-before-edit (lane): canonical is inside the trusted roots.
+        if (canonical && existsSync(canonical) && !ALWAYS_ALLOW_WRITE_PATTERNS.some((re) => re.test(normalizePath(filePath))) && !isBypass && !wasRead(canonical)) {
+          return { decision: 'deny', reason: `${model} cannot edit '${filePath}' without prior Read. Use Read tool first, then retry.` };
+        }
+      } else {
+        // main session / 'unknown' / non-lane: no path containment (the user's own
+        // permission system guards paths). read-before-edit still applies.
+        if (filePath && existsSync(filePath) && !ALWAYS_ALLOW_WRITE_PATTERNS.some((re) => re.test(normalizePath(filePath))) && !isBypass && !wasRead(filePath)) {
+          return { decision: 'deny', reason: `${model} cannot edit '${filePath}' without prior Read. Use Read tool first, then retry.` };
+        }
       }
     }
-    return { decision: 'allow', reason: `non-opus (${model}): path rules passed (roots: skill root + cwd)` };
+    return { decision: 'allow', reason: `non-opus (${model}): path rules passed` };
   }
 
   // Override path — log all override attempts, allow only when authorized

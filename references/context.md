@@ -19,6 +19,15 @@ node maestro.mjs hook uninstall    # removes the maestro entries only, preserves
 
 Fires on `Read|Glob|Grep|Bash|Agent|Task|Edit|Write|MultiEdit|NotebookEdit`.
 
+**Output schema (v9.3):** PreToolUse JSON must use `hookSpecificOutput` — the
+deprecated top-level `{decision, reason}` fails Claude Code validation
+("Hook JSON output validation failed — (root): Invalid input") on every tool call.
+`deny` → `{hookSpecificOutput:{hookEventName:"PreToolUse", permissionDecision:"deny",
+permissionDecisionReason:"…"}}`. `allow` → emit `{}` and stay silent: the tool
+proceeds through the **normal permission flow** (docs: "staying silent doesn't approve
+it") — never emit `permissionDecision:"allow"` for pass-through, that would auto-approve
+and bypass the user's own permission rules.
+
 The critical v9.3 fix: **the PreToolUse input has NO `model` field** (docs:
 `session_id, transcript_path, cwd, permission_mode, hook_event_name, tool_name,
 tool_input, tool_use_id`), so the main session arrives as `model='unknown'`. The old
