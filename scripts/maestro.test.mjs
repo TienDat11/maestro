@@ -1146,4 +1146,59 @@ describe("v9 semantic bash + two-axis review", () => {
     assert.ok(out.briefs.some((b) => b.axis === "spec"), "spec axis missing");
     assert.ok(/Fowler smell baseline/.test(JSON.stringify(out.briefs)), "smell baseline must be in standards brief");
   });
+
+  // ---- FIX 2026-08-03 (bug #3: all tools/hooks broke) ----
+  test("FIX: PreToolUse allows modern Agent/Task subagent_type routing", () => {
+    // Current Claude Code Agent/Task API routes via subagent_type, not the old
+    // model-literal protocol. The strict model check denied every real spawn.
+    const r1 = evaluateHook({ tool_name: "Agent", model: "sonnet", tool_input: { subagent_type: "general-purpose", prompt: "x" } });
+    assert.equal(r1.decision, "allow", "Agent with subagent_type must be allowed");
+    const r2 = evaluateHook({ tool_name: "Task", model: "haiku", tool_input: { subagent_type: "Explore", prompt: "y" } });
+    assert.equal(r2.decision, "allow", "Task with subagent_type must be allowed");
+    // Explicit but invalid model literal is still denied.
+    const r3 = evaluateHook({ tool_name: "Agent", model: "sonnet", tool_input: { model: "claude-3-haiku", prompt: "z" } });
+    assert.equal(r3.decision, "deny", "invalid explicit model literal must be denied");
+    // opus-spawning-opus still forbidden.
+    const r4 = evaluateHook({ tool_name: "Agent", model: "sonnet", tool_input: { model: "opus", prompt: "w" } });
+    assert.equal(r4.decision, "deny", "opus-spawning-opus must stay denied");
+  });
+
+  test("FIX: read-before-edit tracks reads for non-opus tiers", () => {
+    // Reads used to be recorded opus-only, but the non-opus branch checks wasRead()
+    // too → the main session could never edit an existing file. Now every tier records.
+    const root = join(__dirname, "..");
+    const unread = join(root, ".omc", "maestro", "hook-test-unread.md");
+    const readF = join(root, ".omc", "maestro", "hook-test-read.md");
+    writeFileSync(unread, "x", "utf8");
+    writeFileSync(readF, "y", "utf8");
+    try {
+      // existing file never read → denied for non-opus
+      const d1 = evaluateHook({ tool_name: "Edit", model: "sonnet", tool_input: { file_path: unread } });
+      assert.equal(d1.decision, "deny", "unread existing file must be denied");
+      // Read records it for ANY model, then Edit is allowed
+      const rd = evaluateHook({ tool_name: "Read", model: "sonnet", tool_input: { file_path: readF } });
+      assert.equal(rd.decision, "allow", "Read must be allowed");
+      const d2 = evaluateHook({ tool_name: "Edit", model: "sonnet", tool_input: { file_path: readF } });
+      assert.equal(d2.decision, "allow", "Edit after Read must be allowed for non-opus");
+    } finally {
+      rmSync(unread, { force: true });
+      rmSync(readF, { force: true });
+    }
+  });
+
+  test("FIX: root maestro.mjs launcher delegates to scripts/maestro.mjs", () => {
+    // SKILL.md + the PreToolUse bash allowlist both say `node maestro.mjs`, but the
+    // runtime lives in scripts/. The root launcher makes that work from skill root.
+    const root = join(__dirname, "..");
+    const launcher = join(root, "maestro.mjs");
+    assert.ok(existsSync(launcher), "root maestro.mjs launcher must exist");
+    const tmpHome = freshStateDir();
+    const r = spawnSync(process.execPath, [launcher, "route", "fix auth bug"], {
+      env: { ...process.env, MAESTRO_STATE_DIR: tmpHome, CLAUDE_CONFIG_DIR: tmpHome },
+      encoding: "utf8",
+      cwd: root,
+    });
+    assert.equal(r.status, 0, `root launcher must exit 0 (got ${r.status}: ${r.stderr?.slice(0, 120)})`);
+    assert.ok(JSON.parse(r.stdout), "route must emit JSON through the launcher");
+  });
 });

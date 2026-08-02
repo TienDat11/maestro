@@ -194,10 +194,15 @@ function evaluate(call) {
   const input = call.tool_input || call.input || call.parameters || {};
 
   // ── v9 PREAMBLE CHUNG (every model — NOT the opus-only switch) ─────────────
-  // Spawn contract: Agent/Task MUST carry a valid model literal (v6 contract, Task 11).
+  // Spawn contract: Agent/Task MUST carry a valid model literal (v6 contract, Task 11),
+  // OR use the modern subagent_type routing (current Claude Code Agent/Task API).
+  // FIX (2026-08-03): the old Agent({model}) protocol was the only accepted form;
+  // the modern Agent tool routes via subagent_type, so strict model-literals-only
+  // denied every real Agent/Task call from the main session — that broke all tools.
   if (tool === 'Agent' || tool === 'Task') {
     if (OPUS_MODELS.has(input.model)) return { decision: 'deny', reason: 'opus-spawning-opus is forbidden (cost leak)' };
-    if (!input.model) return { decision: 'deny', reason: 'spawn contract: Agent() MUST pass model: (haiku|sonnet|opus). Use: node maestro.mjs spawn --lane <LANE>' };
+    if (input.subagent_type) return { decision: 'allow', reason: 'subagent_type routing (modern Agent API)' };
+    if (!input.model) return { decision: 'deny', reason: 'spawn contract: Agent() MUST pass model: (haiku|sonnet|opus) or a subagent_type. Use: node maestro.mjs spawn --lane <LANE>' };
     if (!['haiku', 'sonnet', 'opus', 'fable'].includes(input.model)) return { decision: 'deny', reason: `spawn contract: model "${input.model}" not a valid Agent literal` };
   }
   // AI author ban in git commits (Task 17 / user requirement).
@@ -215,6 +220,15 @@ function evaluate(call) {
     if (danger) return { decision: 'deny', reason: `bash: ${danger.why}` };
   }
   // ────────────────────────────────────────────────────────────────────────────
+
+  // P0-2: record reads for the read-before-edit guard — ALL models, not opus-only.
+  // FIX (2026-08-03): reads were tracked only for opus, but the non-opus branch
+  // ALSO checks wasRead() → the main session could never edit an existing file
+  // ("without prior Read" no matter how many times it read). Track every tier.
+  if (tool === 'Read') {
+    const rp = normalizePath(input.file_path || '');
+    if (rp) recordRead(rp);
+  }
 
   const isOpus = OPUS_MODELS.has(model);
 
@@ -248,12 +262,7 @@ function evaluate(call) {
     return { decision: 'deny', reason: 'override flag present but not authorized; logged' };
   }
 
-  // P0-2: record reads for the read-before-edit guard (Opus main only).
-  // Non-Opus tiers are gated by lighter path rules — no read-tracking needed.
-  if (isOpus && tool === 'Read') {
-    const rp = normalizePath(input.file_path || '');
-    if (rp) recordRead(rp);
-  }
+  // P0-2: record reads moved to the shared preamble above (all models).
 
   switch (tool) {
     case 'Read':

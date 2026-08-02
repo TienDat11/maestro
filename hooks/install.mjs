@@ -55,13 +55,21 @@ export const MAESTRO_MATCHER = 'tool_name=Read|Glob|Grep|Bash|Agent|Task|Edit|Wr
 const PRECOMPACT_PATH = join(SKILL_ROOT, 'hooks', 'PreCompact.mjs');
 const SESSIONSTART_PATH = join(SKILL_ROOT, 'hooks', 'SessionStart.mjs');
 
+// FIX (2026-08-03): write hook command paths with FORWARD slashes. The harness
+// shell layer on Windows was observed stripping backslashes out of a hook command
+// path ("C:\...\PreCompact.mjs" → "...\UsersADMIN.claudeskillsmaestrohooksPreCompact.mjs"),
+// which made PreCompact fail with MODULE_NOT_FOUND. Node resolves C:/… paths fine.
+function slashPath(p) {
+  return String(p).replace(/\\/g, '/');
+}
+
 function maestroHookEntry() {
   return {
     matcher: MAESTRO_MATCHER,
     hooks: [
       {
         type: 'command',
-        command: `node ${HOOK_PATH}`,
+        command: `node ${slashPath(HOOK_PATH)}`,
         timeout: 5,
       },
     ],
@@ -74,7 +82,7 @@ function lifecycleHookEntry(hookPath) {
     hooks: [
       {
         type: 'command',
-        command: `node ${hookPath}`,
+        command: `node ${slashPath(hookPath)}`,
         timeout: 10,
       },
     ],
