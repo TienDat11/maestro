@@ -282,6 +282,20 @@ const LANES = {
     commanderGate: false,
     loop: false,
   },
+  VISION_VERIFY: {
+    skill: "(aibox MCP)",
+    purpose: "E2E visual assert: aibox analyze_image on screenshot vs spec → ACCEPT/REJECT + pixel/OCR evidence.",
+    execTier: "haiku",
+    commanderGate: true,
+    loop: true,
+  },
+  DEEP_SEARCH: {
+    skill: "(aibox MCP)",
+    purpose: "Deep search via aibox google_search (agent_max) — answer + sources[].",
+    execTier: "haiku",
+    commanderGate: true,
+    loop: false,
+  },
 
   // ---------------------------------------------------------------------------
   // v5.1 explicit lane names. Each maps to a superpowers skill (where applicable)
@@ -3150,6 +3164,83 @@ function loopCmd(args) {
 }
 
 // ---------------------------------------------------------------------------
+// GRAPH (Task 9) — two-layer code graph: graphify knowledge + gitnexus code
+// intelligence + scan fallback (zero-dep). CLI has no MCP; it reads files the
+// DISCOVERY subagent (in-session MCP) writes.
+// ---------------------------------------------------------------------------
+function walkFiles(root) {
+  const out = [];
+  const stack = [root];
+  while (stack.length) {
+    const dir = stack.pop();
+    let entries = [];
+    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+    for (const e of entries) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) { if (!e.name.startsWith(".") && e.name !== "node_modules") stack.push(p); }
+      else out.push(p);
+    }
+  }
+  return out;
+}
+function resolveImportAbs(abs) {
+  if (existsSync(abs)) return abs;
+  for (const ext of [".js", ".ts", ".mjs", ".jsx", ".tsx", ".py"]) if (existsSync(abs + ext)) return abs + ext;
+  return null;
+}
+function graphScan(root) {
+  const nodes = [], edges = [];
+  const files = walkFiles(root).filter((f) => /\.(js|ts|jsx|tsx|mjs|py|go|rs)$/.test(f));
+  for (const f of files) {
+    const rel = f.replace(root, "").replace(/\\/g, "/");
+    let src = "";
+    try { src = readFileSync(f, "utf8"); } catch { continue; }
+    nodes.push({ id: rel, name: basename(f), file: rel, kind: "file" });
+    const re = /(?:import\s+[^'"]+from\s*['"]|require\s*\(\s*['"]|from\s+['"])([^'"]+)/g;
+    let m;
+    while ((m = re.exec(src))) {
+      const target = m[1];
+      if (!target.startsWith(".")) continue;
+      const resolved = resolveImportAbs(join(dirname(f), target));
+      if (resolved) edges.push({ from: rel, to: resolved.replace(root, "").replace(/\\/g, "/"), type: "import" });
+    }
+  }
+  return { nodes, edges, sources: [], builtAt: new Date().toISOString() };
+}
+function graphCmd(args) {
+  const [op, ...rest] = args;
+  if (op === "build") {
+    const f = parseFlags(rest);
+    const cwd = f.cwd || process.cwd();
+    const provider = f.provider || "all";
+    const layers = {};
+    if (["all", "graphify"].includes(provider)) {
+      const gp = join(cwd, "graphify-out", "graph.json");
+      if (existsSync(gp)) {
+        try { const g = JSON.parse(readFileSync(gp, "utf8")); layers.knowledge = { provider: "graphify", nodes: g.nodes || [], edges: g.edges || [], communities: g.communities || null }; } catch { /* corrupt */ }
+      }
+    }
+    if (["all", "gitnexus"].includes(provider)) {
+      const nxp = join(STATE_DIR, "graph", "gitnexus.json");
+      if (existsSync(nxp)) { try { layers.code = { provider: "gitnexus", ...JSON.parse(readFileSync(nxp, "utf8")) }; } catch { /* corrupt */ } }
+    }
+    if (!layers.knowledge && !layers.code) layers.code = { provider: "scan", ...graphScan(cwd) };
+    const sm = existsSync(SOURCEMAP_FILE) ? JSON.parse(readFileSync(SOURCEMAP_FILE, "utf8")) : {};
+    sm.graph = { layers, sources: layers.code?.sources || [], builtAt: new Date().toISOString() };
+    writeFileSync(SOURCEMAP_FILE, JSON.stringify(sm, null, 2), "utf8");
+    print({ ok: true, provider, layers: Object.keys(layers), nodes: layers.code?.nodes?.length ?? 0, edges: layers.code?.edges?.length ?? 0 });
+    return;
+  }
+  if (op === "view") {
+    const sm = existsSync(SOURCEMAP_FILE) ? JSON.parse(readFileSync(SOURCEMAP_FILE, "utf8")) : {};
+    print(sm.graph || { error: "no graph yet — run: maestro graph build" });
+    return;
+  }
+  print({ error: `unknown graph op '${op}'`, ops: ["build", "view"] });
+  process.exitCode = 2;
+}
+
+// ---------------------------------------------------------------------------
 // BRIEF — generate an anti-hallucination dispatch contract for a worker.
 // This is the single most important anti-hallucination lever: every cheap-model
 // subtask is handed a strict contract + the relevant lessons, and is told to
@@ -5929,6 +6020,7 @@ switch (sub) {
   case "verify": verifyCmd(rest); break;
   case "git": gitEnsureCmd(rest); break;
   case "loop": loopCmd(rest); break;
+  case "graph": graphCmd(rest); break;
   case "eval": evalCmd(rest); break;
   case "story": storyCmd(rest); break;
   case "audit": auditCmd(); break;

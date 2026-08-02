@@ -1053,3 +1053,30 @@ describe("v9 loop + SessionStart + forced-eval", () => {
     assert.ok(!j.additionalContext.includes("L002"), "unverified lesson must NOT be injected");
   });
 });
+
+// ---- v9 Batch 5: graph build + aibox lanes (Task 9/10) ----
+describe("v9 graph + lanes", () => {
+  test("graph build --provider scan extracts import edges into sourcemap.graph", () => {
+    const repo = mkdtempSync(join(tmpdir(), "maestro-graph-"));
+    try {
+      writeFileSync(join(repo, "main.js"), 'import { helper } from "./util.js";\n', "utf8");
+      writeFileSync(join(repo, "util.js"), "export const helper = 1;\n", "utf8");
+      const { stateDir } = runFresh(["graph", "build"]);
+      const out = JSON.parse(runWith(stateDir, ["graph", "build", "--provider", "scan", "--cwd", repo]).stdout);
+      assert.equal(out.ok, true);
+      assert.ok(out.nodes >= 2, "must find both files");
+      assert.ok(out.edges >= 1, "must find the import edge");
+      const sm = JSON.parse(readFileSync(join(stateDir, "sourcemap.json"), "utf8"));
+      assert.ok(sm.graph?.layers?.code, "sourcemap must carry the code layer");
+      assert.equal(sm.graph.layers.code.provider, "scan");
+    } finally { rmSync(repo, { recursive: true, force: true }); }
+  });
+
+  test("spawn-contract includes VISION_VERIFY and DEEP_SEARCH lanes", () => {
+    const { stateDir } = runFresh(["spawn-contract"]);
+    const c = JSON.parse(runWith(stateDir, ["spawn-contract"]).stdout);
+    const lanes = c.lanes.map((l) => l.lane);
+    assert.ok(lanes.includes("VISION_VERIFY"), "VISION_VERIFY lane missing");
+    assert.ok(lanes.includes("DEEP_SEARCH"), "DEEP_SEARCH lane missing");
+  });
+});

@@ -93,12 +93,20 @@ node maestro.mjs pattern record <flow-id>           # Record success metrics
 node maestro.mjs policy suggest|best|ingest|table|reward|clear  # learning policy (NOT RL)
 node maestro.mjs pattern suggest <flow-type>         # Get calibrated hints
 node maestro.mjs thinking list|for-lane <lane>|show <name>  # Thinking frameworks
-node maestro.mjs loop-status             # Check loop boundaries
+node maestro.mjs loop stall|status|land            # v9: stall detection + escalation ladder + budget landing
 node maestro.mjs tiers                  # Show role definitions
-node maestro.mjs lessons add/relevant/list
+node maestro.mjs lessons add|verify|relevant|curator|compile|list   # v9: auto-gate verify, curator, lesson→constraint
+node maestro.mjs knowledge record|distill|suggest|list|index   # v9: cross-project task/bug reuse
+node maestro.mjs trajectory record|show --flow <id>   # v9: immutable trajectory WAL
+node maestro.mjs plan new|review "<file>"          # v9: spec-kit plan gates (constitution + user stories)
+node maestro.mjs verify "<report>"                 # v9: iron-law + red-green process check
+node maestro.mjs git ensure --cwd <repo> --name feat/x   # v9: branch/team-rule discovery
+node maestro.mjs graph build --provider scan|all --cwd <repo>  # v9: code graph
 node maestro.mjs audit
 node maestro.mjs doctor
 ```
+
+> **v9 (ai-agent-book + research 2026):** (1) **Agent Status Bar** — brief luôn kết bằng block `## Agent Status` do CODE render (context distillation: model yếu +40-54pp). (2) **Knowledge Reuse Layer** — `knowledge record` sau mỗi flow thành công, `knowledge suggest` tái dùng task/bug từ MỌI project (BM25 + embedding aibox `text-embedding-v4` + normalizeSig). (3) **Lesson → Constraint** — `lessons verify` auto-gate (test thật), `lessons curator` dọn nhiễu, `lessons compile` thành constraint mà PreToolUse hook ENFORCE. (4) **Model reality**: mọi tier hiện resolve về `deepseek-v4-flash` — skill được thiết kế để haiku-tier điều phối được (context = ceiling, ch1/ch2).
 
 ## Lane definitions
 
@@ -117,6 +125,8 @@ node maestro.mjs doctor
 | **LESSON_WRITE** | Sonnet (inline) | write to lessons.json + learning policy (NOT RL) ingest | confirmation | Commander inline (opus on escalation) |
 | **HEAVY** | Haiku | bulk plan-following, big file reads in executor ctx | summary | `Agent(model:"haiku", …)` |
 | **MECHANICAL** | Haiku | typo/rename/format | summary | `Agent(model:"haiku", …)` |
+| **VISION_VERIFY** | Haiku | E2E visual assert (aibox analyze_image) | summary + {decision, evidence[]} | `Agent(model:"haiku", …)` |
+| **DEEP_SEARCH** | Haiku | deep search (aibox google_search) | summary + {answer, sources[]} | `Agent(model:"haiku", …)` |
 
 > **Spawn contract is mandatory.** Every `Agent()` call from the Sonnet commander MUST pass
 > `model:` matching this column. Omitting falls back to the main session model
