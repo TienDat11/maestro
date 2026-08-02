@@ -1,0 +1,42 @@
+{
+  "_meta": {
+    "version": 1,
+    "description": "Golden regression registry for maestro CLI. Machine-readable exit code protocol: 0=pass, 1=verify-fail, 2=usage-error, 3=internal-error.",
+    "exitCodes": {
+      "PASS": 0,
+      "VERIFY_FAIL": 1,
+      "USAGE_ERROR": 2,
+      "INTERNAL_ERROR": 3
+    }
+  },
+  "route": [
+    { "input": "fix a bug", "expect": { "lane": "DEBUG", "suggestedFlow": "BUGFIX" } },
+    { "input": "add caching to the production API module", "expect": { "lane": "BUILD", "suggestedFlow": "FEATURE" } },
+    { "input": "fix typo in readme", "expect": { "lane": "MECHANICAL", "suggestedFlow": "MECHANICAL" } },
+    { "input": "new login page with react", "expect": { "lane": "BUILD", "suggestedFlow": "FEATURE" } },
+    { "input": "refactor the database connection pool", "expect": { "lane": "BUILD" } }
+  ],
+  "spawn": [
+    { "description": "minimal brief", "lane": "RESEARCH", "task": "investigate", "check": { "tier": "haiku" } },
+    { "description": "gate lane uses opus", "lane": "PLAN_GATE", "task": "review", "check": { "tier": "opus" } }
+  ],
+  "loop": [
+    { "node": "FIX", "exitWhen": "TEST green OR 3 attempts", "expectedMaxRounds": 3 },
+    { "node": "REVIEW_CODE", "exitWhen": "no blocking findings OR 2 rounds done", "expectedMaxRounds": 2 },
+    { "node": "REVIEW_PLAN", "exitWhen": "critic finds no wrong-artifact path OR 2 rounds done", "expectedMaxRounds": 2 }
+  ],
+  "report": [
+    { "name": "done report includes reportPath", "checks": ["reportPath", "flow", "trangThai"] },
+    { "name": "abort report written on abort", "checks": ["reportPath", "aborted"] }
+  ],
+  "readBeforeEdit": [
+    { "name": "unread file blocked", "fileIsNew": false, "wasRead": false, "expectBlocked": true },
+    { "name": "read then edit allowed", "fileIsNew": false, "wasRead": true, "expectBlocked": false },
+    { "name": "new file allowed without read", "fileIsNew": true, "wasRead": false, "expectBlocked": false },
+    { "name": "whitelist path allowed without read", "filePath": ".omc/maestro/context/plan-x.md", "wasRead": false, "expectBlocked": false }
+  ],
+  "skills": [
+    { "name": "FE detection includes design-taste-frontend before frontend-design", "prompt": "build a landing page", "domainCheck": "FE", "orderingCheck": ["design-taste-frontend", "frontend-design"] },
+    { "name": "MOBILE detection includes flutter-* skills", "prompt": "fix flutter layout on iOS", "domainCheck": "MOBILE" }
+  ]
+}

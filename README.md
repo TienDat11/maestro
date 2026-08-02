@@ -1,6 +1,6 @@
-# Maestro — OMC Harness Commander
+# Maestro v5.1 — Superpowers Harness Commander
 
-> Harness toàn cục, tái sử dụng được, bọc mọi skill OMC thành một hệ thống **guides + sensors** mạch lạc. Mục tiêu: kết quả chất lượng cao nhất với **ít request Opus nhất**, bằng cách giữ **Opus chỉ làm commander** (route, plan, gate, review) và đẩy **toàn bộ execution xuống Sonnet + Haiku**.
+> Harness toàn cục, tái sử dụng được, bọc mọi skill **superpowers** thành một hệ thống **guides + sensors** mạch lạc. Mục tiêu: kết quả chất lượng cao nhất với **ít token Opus MAIN nhất**, bằng cách giữ **Opus làm commander trong MAIN session** và đẩy **toàn bộ execution xuống Sonnet + Haiku subagents** (verbose output ở lại subagent context).
 
 Maestro là một **skill cho Claude Code (CLI)** kèm một CLI Node zero-dependency (`maestro.mjs`) lo phần routing, sensors, state, memory và self-eval một cách deterministic — để commander không "đoán mò" lane hay test command.
 
@@ -47,16 +47,60 @@ Trong Claude Code, gõ `/maestro` — nếu skill hiện ra trong danh sách là
 
 ---
 
-## 2. Mental model (đọc 30 giây)
+## What's new in v5.1
 
-- **Billing tính theo REQUEST, không theo token.** Một request Opus 1M token = giá một request 100k token. Nên tài nguyên khan hiếm là **số lượng request Opus**, không phải token.
-- Hệ quả 1: **giảm số request Opus** — gom quyết định, map-reduce (fan-out worker rẻ → MỘT lần Opus tổng hợp), đẩy hết execution xuống tier rẻ.
-- Hệ quả 2: **mỗi request Opus phải "béo"** — nhồi cả file, full log, tất cả output worker vào một lần. Nhiều context = phán đoán tốt hơn + tránh phải hỏi lại.
-- **Quy tắc vàng:** Opus không bao giờ tự viết code, chạy test, hay làm việc cơ học. Opus chỉ: route → dispatch → đọc context worker trả về → gate → quyết định accept/reject.
+- **Opus-main + subagent-isolation.** Opus runs in MAIN session, spawns Sonnet/Haiku subagents. Opus main context stays lean; subagent verbose work stays in subagent context.
+- **Two Opus gates per flow.** PLAN_GATE (after ARCHITECT_PLAN) and VERIFY_BATCH_GATE (after CODE_REVIEW + sensors). 60% token reduction vs v5.0.
+- **Sonnet = code owner.** Sonnet writes IMPLEMENT/FIX and runs CODE_REVIEW (not verifier-only).
+- **Subagent output contract.** Hard 500-token cap + structured pack (STATUS / LANE / ARTIFACTS / EVIDENCE / NEXT). Longer output writes to `.omc/maestro/context/{lane}-{flowId}-{ts}.md`.
+- **Skill provider swap.** OMC references replaced with superpowers equivalents (the result of a benchmark comparing the OMC `ralplan` workflow vs the superpowers `writing-plans` skill). `omc skill install/list` → `superpowers skill install/list`.
+
+## What's new in v4.3
+
+- **Cost discipline hardening** — `hooks/PreToolUse.mjs` matcher chuẩn hóa model=opus\*, Bash whitelist mở rộng (cd,pwd,head,tail,wc,stat), `hooks/overrides.mjs` override allowlist siết chặt, chỉ cho node maestro.mjs. Backtick và backslash continuation bị chặn.
+- **Skill tooling** — `maestro skill check/install/fallbacks`, `maestro doctor [--fix]`, `maestro workflow run`.
+- **Self-learning** — DEBUG→FIX handoff contract chuẩn, auto-lesson từ sensors FAIL, audit --grade A/B/C.
+- **UX improvements** — `sensors --json`, `sensors --detect-only`, drive status nextAction cụ thể, SessionStart.mjs in nextAction, Story verifyCommand mở rộng (bun/deno/swift/mix/dotnet test).
+
+## 1.1 Quick start (v4.3)
+
+```bash
+# 1. Install the cost-disciplining hook (one-time per machine)
+node ~/.claude/skills/maestro/scripts/maestro.mjs hook install
+node ~/.claude/skills/maestro/scripts/maestro.mjs hook status
+
+# 2. Per project: scaffold .claude/ so the project is bound to the harness
+cd /path/to/your-project
+node ~/.claude/skills/maestro/scripts/maestro.mjs init --yes
+
+# 3. Run as usual
+node ~/.claude/skills/maestro/scripts/maestro.mjs route "add dark mode toggle"
+node ~/.claude/skills/maestro/scripts/maestro.mjs thinking for-lane PLAN
+```
 
 ---
 
-## 3. CLI cheat-sheet
+## 2. What's not installed (and what to do)
+
+Trước khi dùng Maestro, kiểm tra các thành phần sau — nếu thiếu, chạy lệnh tương ứng:
+
+| Thành phần | Kiểm tra | Cài đặt |
+|-----------|----------|---------|
+| superpowers skill | `/superpowers:skill list` hoặc `superpowers skill list` | Dùng `/superpowers:skill` hoặc `superpowers skill install <name>` |
+| Thinking frameworks | `ls ~/.claude/skills/thinking-*` (40 frameworks) | `node scripts/fetch-thinking-frameworks.mjs` |
+| Hook | `node scripts/maestro.mjs hook status` | `node scripts/maestro.mjs hook install` |
+| Init | `ls .claude/` trong project | `node scripts/maestro.mjs init --yes` |
+
+## 3. Mental model (đọc 30 giây)
+
+- **Opus chạy trong MAIN session** — không phải subagent. Opus đọc request, route, dispatch worker (Sonnet/Haiku) bằng `maestro.mjs brief`, rồi đợi structured pack trả về (≤ 500 tokens).
+- **Hệ quả 1: minimize Opus MAIN context** — verbose output (full diffs, sensor tails, scan results) ở lại trong subagent context. Opus main chỉ thấy final pack + decision. Subagent output > 500 tokens → ghi file `.omc/maestro/context/...`.
+- **Hệ quả 2: 2 Opus gates / flow** — PLAN_GATE (sau ARCHITECT_PLAN) + VERIFY_BATCH_GATE (sau CODE_REVIEW + sensors). Mọi thứ khác là Sonnet/Haiku worker.
+- **Quy tắc vàng:** Opus không bao giờ tự viết code, chạy test, hay làm việc cơ học. Opus chỉ: route → dispatch → đọc final pack của worker → gate → quyết định accept/reject/bounce.
+
+---
+
+## 4. CLI cheat-sheet
 
 ```
 node maestro.mjs route "<request>"        # -> lane, complexity, opusBudget, suggestedFlow (JSON)
@@ -86,7 +130,7 @@ node maestro.mjs state set activeLane '"BUILD"'
 
 ---
 
-## 4. Flows (playbook nhiều node)
+## 5. Flows (playbook nhiều node)
 
 `maestro route` chọn flow qua `suggestedFlow`; `maestro flow <NAME>` in các node. Mỗi flow khai báo **ngân sách request Opus** = số node `tier: opus`.
 
@@ -102,7 +146,7 @@ node maestro.mjs state set activeLane '"BUILD"'
 
 ---
 
-## 5. Cách dùng trong Claude Code
+## 6. Cách dùng trong Claude Code
 
 Gõ trong Claude Code:
 
@@ -116,7 +160,7 @@ Bạn cũng có thể gọi CLI trực tiếp trong terminal (dùng prefix `!` t
 
 ---
 
-## 6. Examples (dễ xài)
+## 7. Examples (dễ xài)
 
 ### Ví dụ A — Feature mới
 ```bash
@@ -158,7 +202,7 @@ node maestro.mjs audit                   # điểm drift trước khi mở việ
 
 ---
 
-## 7. Cấu trúc repo
+## 8. Cấu trúc repo
 
 ```
 maestro/
@@ -171,8 +215,7 @@ maestro/
     ├── flows.md               # bảng node đầy đủ từng flow
     ├── lanes.md               # chi tiết từng lane
     ├── harness-principles.md  # lý do kỹ thuật
-    ├── request-economy.md     # kinh tế học per-request
-    ├── eval-and-memory.md     # self-eval + lessons
+    ├── eval-and-memory.md     # self-eval + lessons + learning taxonomy
     └── craftsmanship.md       # rubric review / kỷ luật test
 ```
 
@@ -180,7 +223,7 @@ maestro/
 
 ---
 
-## 8. Cập nhật
+## 9. Cập nhật
 
 ```bash
 cd ~/.claude/skills/maestro && git pull

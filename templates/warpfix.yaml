@@ -1,0 +1,14 @@
+version: 1
+rules:
+  - id: no-console-log
+    pattern: console.log
+    message: Remove console.log before commit
+    level: warning
+  - id: no-skip-tests
+    pattern: (test\.skip|it\.skip|describe\.skip)
+    message: Remove test.skip before commit
+    level: error
+  - id: no-env-commit
+    pattern: \.env$
+    message: Do not commit .env files
+    level: error

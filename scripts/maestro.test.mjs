@@ -1,10 +1,20 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, existsSync, readFileSync, writeFileSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, dirname } from "node:path";
+import { join, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
+import { evaluate as evaluateHook } from "../hooks/PreToolUse.mjs";
+import { install, uninstall, status } from "../hooks/install.mjs";
+import { initProject } from "./maestro-init.mjs";
+import { listThinkingFrameworks, thinkingForLane } from "./maestro-thinking.mjs";
+import {
+  stepReward, rlStateKey, computeTrajectoryReturns,
+  updatePolicyFromTrajectory, policyBestAction, RL_GAMMA, RL_REWARDS,
+  normalizeIntent, appendRequirementLedger, validatePlanCoverage, validateTddEvidence, dispatchDecision,
+  detectDomains, SKILL_CATALOG,
+} from "./maestro.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const MAESTRO = join(__dirname, "maestro.mjs");
@@ -16,8 +26,10 @@ function freshStateDir() {
 }
 
 function runWith(stateDir, args) {
+  // Test isolation (G-TEST-ISOLATION): CLAUDE_CONFIG_DIR forced to the tmp stateDir
+  // so doctor/hook/auto-install never read or write the user's real ~/.claude/settings.json.
   const r = spawnSync(process.execPath, [MAESTRO, ...args], {
-    env: { ...process.env, MAESTRO_STATE_DIR: stateDir },
+    env: { ...process.env, MAESTRO_STATE_DIR: stateDir, CLAUDE_CONFIG_DIR: stateDir },
     encoding: "utf8",
   });
   return { stdout: r.stdout || "", stderr: r.stderr || "", code: r.status };
@@ -28,7 +40,21 @@ function runFresh(args) {
   return { stateDir, ...runWith(stateDir, args) };
 }
 
-describe("maestro.mjs CLI", () => {
+// Seed the lessons store inside an isolated STATE_DIR (never the real .omc/maestro).
+function seedLessons(stateDir, arr) {
+  mkdirSync(stateDir, { recursive: true });
+  writeFileSync(join(stateDir, "lessons.json"), JSON.stringify(arr, null, 2), "utf8");
+}
+
+describe("REQ intent, dispatch, ledger, coverage, TDD", () => {
+  test("normalizes source without inventing", () => { const r = normalizeIntent("Ship API safely"); assert.equal(r.goal, "Ship API safely"); assert.equal(r.requirements[0].source_quote, "Ship API safely"); });
+  test("hard confirmation block", () => { assert.equal(dispatchDecision({ action: "deploy" }).decision, "CONFIRM_REQUIRED"); assert.equal(dispatchDecision({ action: "deploy", confirmation: true }).decision, "allow"); });
+  test("ledger supersedes history", () => { const l = appendRequirementLedger([{ id: "REQ-1", text: "old" }], { id: "REQ-1", text: "new", revision: "REQ-1:2" }); assert.equal(l.length, 2); assert.equal(l[0].superseded_by, "REQ-1:2"); });
+  test("plan coverage rejects missing", () => { assert.equal(validatePlanCoverage({ tasks: [] }, [{ id: "REQ-1", priority: "must" }]).ok, false); });
+  test("TDD requires same test red then green", () => { assert.equal(validateTddEvidence({ red: { test_id: "t", exit_code: 1 }, green: { test_id: "t", exit_code: 0 } }).ok, true); });
+});
+
+
   test('route "fix a bug" -> lane DEBUG, suggestedFlow BUGFIX', () => {
     const { stdout, code } = runFresh(["route", "fix a bug"]);
     assert.equal(code, 0, `CLI exited non-zero: ${code}`);
@@ -52,60 +78,53 @@ describe("maestro.mjs CLI", () => {
     assert.equal(j.lane, "MECHANICAL");
   });
 
-  test("drive FEATURE: opusRequestsSpent walks to 3 across the run", () => {
+  test("drive FEATURE: Sonnet-commander runs judgment nodes inline; 0 Opus unless escalated", () => {
     const { stateDir } = runFresh(["drive", "start", "FEATURE"]);
-    // start -> DISCOVERY active
-    let r = runWith(stateDir, ["drive", "done", "--pass", "true"]);
-    assert.equal(r.code, 0);
-    assert.equal(JSON.parse(r.stdout).opusRequestsSpent, 0, "DISCOVERY (sonnet): spent stays 0");
-
-    // SYNTHESIS (opus, not shared) -> spent = 1
-    r = runWith(stateDir, ["drive", "done", "--pass", "true"]);
-    assert.equal(r.code, 0);
-    assert.equal(JSON.parse(r.stdout).opusRequestsSpent, 1, "SYNTHESIS done: spent -> 1");
-
-    // PLAN (opus, sharesRequestWith=SYNTHESIS) -> spent stays 1
-    r = runWith(stateDir, ["drive", "done", "--pass", "true"]);
-    assert.equal(r.code, 0);
-    assert.equal(JSON.parse(r.stdout).opusRequestsSpent, 1, "PLAN done (shared): spent stays 1");
-
-    // REVIEW_PLAN (opus, loop) with --pass true -> spent = 2
-    r = runWith(stateDir, ["drive", "done", "--pass", "true"]);
-    assert.equal(r.code, 0);
-    assert.equal(JSON.parse(r.stdout).opusRequestsSpent, 2, "REVIEW_PLAN done: spent -> 2");
-
-    // EXECUTE (sonnet) -> spent stays 2
-    r = runWith(stateDir, ["drive", "done", "--pass", "true"]);
-    assert.equal(r.code, 0);
-    assert.equal(JSON.parse(r.stdout).opusRequestsSpent, 2);
-
-    // REVIEW_CODE (opus, loop) with --pass true -> spent = 3
-    r = runWith(stateDir, ["drive", "done", "--pass", "true"]);
-    assert.equal(r.code, 0);
-    assert.equal(JSON.parse(r.stdout).opusRequestsSpent, 3, "REVIEW_CODE done: spent -> 3");
-
-    // WRITE_TESTS, TEST, DEBUG (sonnet) -> spent stays 3
-    for (let i = 0; i < 3; i++) {
+    // Walk every node with --pass true and NO --escalated flag. The Sonnet
+    // commander (glm-5.2) runs the judgment nodes (SYNTHESIS/PLAN/REVIEW_PLAN/
+    // REVIEW_CODE/LESSON_FEEDBACK) inline for free — so opusRequestsSpent stays 0
+    // across the whole clean run. This is the v6 Sonnet-MAIN invariant.
+    let r, card;
+    for (let i = 0; i < 40; i++) {
       r = runWith(stateDir, ["drive", "done", "--pass", "true"]);
-      assert.equal(r.code, 0);
-      assert.equal(JSON.parse(r.stdout).opusRequestsSpent, 3);
+      assert.equal(r.code, 0, `walk step ${i} non-zero`);
+      card = JSON.parse(r.stdout);
+      assert.equal(card.opusRequestsSpent, 0, `clean run stays 0 Opus at step ${i}`);
+      if (card.currentNode === null || card.complete) break;
     }
+    assert.ok(card.complete || card.currentNode === null, "FEATURE completes");
+    assert.equal(card.opusRequestsSpent, 0, "final: clean driven flow costs 0 Opus requests");
+  });
 
-    // FIX (sonnet, loop) with --pass true -> advances, spent stays 3, flow complete
-    r = runWith(stateDir, ["drive", "done", "--pass", "true"]);
-    assert.equal(r.code, 0);
-    const finalCard = JSON.parse(r.stdout);
-    assert.equal(finalCard.opusRequestsSpent, 3, "final spent === 3");
-    assert.equal(finalCard.opusRequestBudget, 3, "final budget === 3");
+  test("drive FEATURE: --escalated true bills exactly one Opus request", () => {
+    const { stateDir } = runFresh(["drive", "start", "FEATURE"]);
+    // DISCOVERY (worker) -> no escalation
+    let r = runWith(stateDir, ["drive", "done", "--pass", "true"]);
+    assert.equal(JSON.parse(r.stdout).opusRequestsSpent, 0);
+    // SYNTHESIS -> commander escalates this ONE hard judgment call to Opus
+    r = runWith(stateDir, ["drive", "done", "--pass", "true", "--escalated", "true"]);
+    assert.equal(JSON.parse(r.stdout).opusRequestsSpent, 1, "one escalation = 1 Opus request");
+    // remaining nodes inline -> stays 1
+    for (let i = 0; i < 40; i++) {
+      r = runWith(stateDir, ["drive", "done", "--pass", "true"]);
+      const card = JSON.parse(r.stdout);
+      if (card.currentNode === null || card.complete) { assert.equal(card.opusRequestsSpent, 1, "final stays 1"); break; }
+    }
   });
 
   test("drive loop bound: FIX --pass false retries then escalates after maxRounds", () => {
     const { stateDir } = runFresh(["drive", "start", "FEATURE"]);
-    // walk 9 nodes to reach FIX (cursor=9)
-    for (let i = 0; i < 9; i++) {
+    // walk forward until the cursor lands on FIX (node count is not hard-coded so
+    // the test survives flow edits like the added LESSON_FEEDBACK node)
+    let guard = 40;
+    while (guard-- > 0) {
+      const s = JSON.parse(runWith(stateDir, ["drive", "status"]).stdout);
+      if (s.currentNode === "FIX") break;
       const r = runWith(stateDir, ["drive", "done", "--pass", "true"]);
-      assert.equal(r.code, 0, `walk step ${i} non-zero`);
+      assert.equal(r.code, 0, "walk step non-zero");
     }
+    let stat = JSON.parse(runWith(stateDir, ["drive", "status"]).stdout);
+    assert.equal(stat.currentNode, "FIX", "reached FIX node");
 
     // --pass false x1: retry, attempts=1, cursor still at FIX
     let r = runWith(stateDir, ["drive", "done", "--pass", "false"]);
@@ -130,11 +149,33 @@ describe("maestro.mjs CLI", () => {
     assert.equal(card.blockedOn, "round 3/3 exhausted", "third fail: bound exhausted");
     assert.equal(card.currentNode, "FIX", "cursor stays at FIX after escalation");
 
-    // --pass true on the same loop should still advance (cursor moves past FIX)
+    // --pass true on the same loop should advance past FIX; then finish any
+    // remaining nodes (e.g. LESSON_FEEDBACK) until the flow completes.
     r = runWith(stateDir, ["drive", "done", "--pass", "true"]);
     assert.equal(r.code, 0);
     card = JSON.parse(r.stdout);
-    assert.equal(card.currentNode, null, "after --pass true the flow completes");
+    let g = 10;
+    while (card.currentNode !== null && !card.complete && g-- > 0) {
+      card = JSON.parse(runWith(stateDir, ["drive", "done", "--pass", "true"]).stdout);
+    }
+    assert.ok(card.currentNode === null || card.complete, "flow completes after FIX + remaining nodes");
+  });
+
+  test("drive all flows: completes within budget", () => {
+    for (const flow of ['FEATURE_TDD', 'BUGFIX', 'REFACTOR', 'DEPLOY', 'HOTFIX', 'RESEARCH_ONLY', 'INSERT']) {
+      const { stateDir } = runFresh(["drive", "start", flow]);
+      let maxSteps = 20;
+      let done = false;
+      while (maxSteps-- > 0 && !done) {
+        const r = runWith(stateDir, ["drive", "done", "--pass", "true"]);
+        assert.equal(r.code, 0, `${flow}: drive done non-zero`);
+        const card = JSON.parse(r.stdout);
+        if (card.currentNode === null || card.complete) done = true;
+      }
+      const final = runWith(stateDir, ["drive", "status"]);
+      const card = JSON.parse(final.stdout);
+      assert.ok(card.complete || card.currentNode === null, `${flow}: should complete within budget`);
+    }
   });
 
   test("story verify allowlist: rejects dangerous, allows safe runner", () => {
@@ -207,5 +248,769 @@ describe("maestro.mjs CLI", () => {
     assert.equal(code, 0);
     assert.ok(stdout.includes("Project context"), "output should contain 'Project context'");
     assert.ok(stdout.includes("Sibling decisions"), "output should contain 'Sibling decisions'");
+  });
+
+  // ---- opusEconomy guard (v2.2): the deterministic answer to "why is Opus burning requests" ----
+  test("route opusEconomy: TRIVIAL -> budget 0, mustDelegate true, leak names zero-budget", () => {
+    const { stdout, code } = runFresh(["route", "fix typo in readme"]);
+    assert.equal(code, 0);
+    const j = JSON.parse(stdout);
+    assert.equal(j.complexity, "TRIVIAL");
+    assert.equal(j.opusBudget, 0);
+    assert.ok(j.opusEconomy, "opusEconomy block present");
+    assert.equal(j.opusEconomy.mustDelegate, true, "non-opus exec tier -> mustDelegate true");
+    assert.equal(j.opusEconomy.maxOpusRequests, 0, "maxOpusRequests mirrors opusBudget");
+    assert.match(j.opusEconomy.leakWarning, /should not spend ANY/i, "leak warning for 0-budget");
+    assert.ok(Array.isArray(j.opusEconomy.wasteSignals) && j.opusEconomy.wasteSignals.length >= 4, "wasteSignals listed");
+  });
+
+  test("route opusEconomy: STANDARD -> maxOpusRequests 1, leak warns on 2nd request", () => {
+    const { stdout, code } = runFresh(["route", "add caching to the API module"]);
+    assert.equal(code, 0);
+    const j = JSON.parse(stdout);
+    assert.equal(j.complexity, "STANDARD");
+    assert.equal(j.opusEconomy.maxOpusRequests, 1);
+    assert.match(j.opusEconomy.leakWarning, /AT MOST 1/i, "STANDARD leak warning names the 1-request cap");
+  });
+
+  test("route opusEconomy: COMPLEX -> maxOpusRequests 3", () => {
+    const { stdout, code } = runFresh(["route", "migrate the auth schema across the whole codebase"]);
+    assert.equal(code, 0);
+    const j = JSON.parse(stdout);
+    assert.equal(j.complexity, "COMPLEX");
+    assert.equal(j.opusEconomy.maxOpusRequests, 3);
+  });
+
+  // ---- ponytail minimalism ladder + intensity (v2.2) ----
+  test("brief: code lane (BUILD) injects minimalism ladder + non-negotiables; default intensity full", () => {
+    const { stdout, code } = runFresh(["brief", "--lane", "BUILD", "--task", "t", "--files", "f", "--accept", "a"]);
+    assert.equal(code, 0);
+    assert.ok(stdout.includes("Minimalism ladder"), "ladder injected for BUILD");
+    assert.ok(stdout.includes("intensity: full"), "default intensity is full");
+    assert.ok(stdout.includes("Non-negotiables"), "carve-outs present");
+    assert.ok(/YAGNI/.test(stdout), "ladder rung 1 present");
+  });
+
+  test("brief: --intensity lite|ultra switches the block; ultra demands ponytail comment", () => {
+    let r = runFresh(["brief", "--lane", "FIX", "--task", "t", "--files", "f", "--accept", "a", "--intensity", "lite"]);
+    assert.equal(r.code, 0);
+    assert.ok(r.stdout.includes("intensity: lite"), "lite selected");
+
+    r = runFresh(["brief", "--lane", "FIX", "--task", "t", "--files", "f", "--accept", "a", "--intensity", "ultra"]);
+    assert.equal(r.code, 0);
+    assert.ok(r.stdout.includes("intensity: ultra"), "ultra selected");
+    assert.ok(r.stdout.includes("// ponytail:"), "ultra requires ponytail shortcut comment");
+  });
+
+  test("brief: bad --intensity falls back to full (no crash)", () => {
+    const { stdout, code } = runFresh(["brief", "--lane", "BUILD", "--task", "t", "--files", "f", "--accept", "a", "--intensity", "bogus"]);
+    assert.equal(code, 0);
+    assert.ok(stdout.includes("intensity: full"), "unknown intensity -> full default");
+  });
+
+  test("brief: non-code lane (RESEARCH) does NOT inject the ladder", () => {
+    const { stdout, code } = runFresh(["brief", "--lane", "RESEARCH", "--task", "investigate", "--files", "f", "--accept", "report"]);
+    assert.equal(code, 0);
+    assert.ok(!stdout.includes("Minimalism ladder"), "ladder must not leak into research briefs");
+  });
+
+  test("brief: BUILD_PERSIST injects ladder", () => {
+    const { stdout, code } = runFresh(["brief", "--lane", "BUILD_PERSIST", "--task", "t", "--files", "f", "--accept", "a"]);
+    assert.equal(code, 0);
+    assert.ok(stdout.includes("Minimalism ladder"), "BUILD_PERSIST should inject minimalism ladder");
+  });
+  test("brief: BUILD_AUTO injects ladder", () => {
+    const { stdout, code } = runFresh(["brief", "--lane", "BUILD_AUTO", "--task", "t", "--files", "f", "--accept", "a"]);
+    assert.equal(code, 0);
+    assert.ok(stdout.includes("Minimalism ladder"), "BUILD_AUTO should inject minimalism ladder");
+  });
+
+  // ---- deferred (ponytail debt ledger, v2.2) ----
+  test("deferred: add -> list shows open; resolve -> moves to resolved", () => {
+    const { stateDir } = runFresh(["deferred", "add", "--debt", "src/api.ts:42", "--ceiling", "global lock", "--upgrade", "per-account locks later", "--lane", "BUILD"]);
+
+    let r = runWith(stateDir, ["deferred", "list"]);
+    assert.equal(r.code, 0);
+    let j = JSON.parse(r.stdout);
+    assert.equal(j.open, 1, "one open debt");
+    assert.equal(j.resolved, 0);
+    assert.equal(j.entries[0].id, "DEBT001");
+    assert.equal(j.entries[0].resolved, false);
+
+    r = runWith(stateDir, ["deferred", "resolve", "--id", "DEBT001"]);
+    assert.equal(r.code, 0);
+    assert.equal(JSON.parse(r.stdout).entry.resolved, true, "resolve flips the flag");
+
+    r = runWith(stateDir, ["deferred", "list"]);
+    j = JSON.parse(r.stdout);
+    assert.equal(j.open, 0, "no open debt after resolve");
+    assert.equal(j.resolved, 1, "one resolved");
+  });
+
+  test("deferred: add without required flags -> exit 2", () => {
+    const { code } = runFresh(["deferred", "add", "--debt", "x"]);
+    assert.equal(code, 2, "missing --ceiling/--upgrade must fail");
+  });
+
+  test("deferred: resolve unknown id -> exit 2", () => {
+    const { code } = runFresh(["deferred", "resolve", "--id", "DEBT999"]);
+    assert.equal(code, 2, "resolving a non-existent debt must fail");
+  });
+
+  test("artifact rejects traversal key", () => {
+    const stateDir = freshStateDir();
+    const r = runWith(stateDir, ["artifact", "read", "--key", "../../outside"]);
+    assert.equal(r.code, 2);
+    assert.equal(JSON.parse(r.stdout).error, "invalid artifact key");
+  });
+
+  test("artifact rejects sensitive basename and content", () => {
+    const stateDir = freshStateDir();
+    const dir = mkdtempSync(join(tmpdir(), "maestro-artifact-source-"));
+    const sensitiveName = join(dir, "credentials.txt");
+    writeFileSync(sensitiveName, "harmless");
+    let r = runWith(stateDir, ["artifact", "write", "--key", "name", "--file", sensitiveName]);
+    assert.equal(r.code, 2);
+    assert.match(JSON.parse(r.stdout).error, /sensitive/);
+    const sensitiveContent = join(dir, "notes.txt");
+    writeFileSync(sensitiveContent, "api_key=not-for-sharing");
+    r = runWith(stateDir, ["artifact", "write", "--key", "content", "--file", sensitiveContent]);
+    assert.equal(r.code, 2);
+    assert.match(JSON.parse(r.stdout).error, /sensitive/);
+  });
+
+  test("artifact rejects symlink source where supported", () => {
+    const stateDir = freshStateDir();
+    const dir = mkdtempSync(join(tmpdir(), "maestro-artifact-link-"));
+    const target = join(dir, "source.txt");
+    const link = join(dir, "link.txt");
+    writeFileSync(target, "valid artifact");
+    try { symlinkSync(target, link, "file"); } catch (error) {
+      if (error.code === "EPERM" || error.code === "EACCES" || error.code === "ENOSYS") return;
+      throw error;
+    }
+    const r = runWith(stateDir, ["artifact", "write", "--key", "linked", "--file", link]);
+    assert.equal(r.code, 2);
+    assert.equal(JSON.parse(r.stdout).error, "artifact source must be regular file");
+  });
+
+  test("artifact valid write/read succeeds", () => {
+    const stateDir = freshStateDir();
+    const dir = mkdtempSync(join(tmpdir(), "maestro-artifact-valid-"));
+    const source = join(dir, "notes.txt");
+    writeFileSync(source, "Discovery summary\nNo confidential material.");
+    let r = runWith(stateDir, ["artifact", "write", "--key", "discovery", "--file", source, "--summary", "mapped"]);
+    assert.equal(r.code, 0);
+    assert.equal(JSON.parse(r.stdout).ok, true);
+    r = runWith(stateDir, ["artifact", "read", "--key", "discovery"]);
+    assert.equal(r.code, 0);
+    const artifact = JSON.parse(r.stdout);
+    assert.equal(artifact.content, "Discovery summary\nNo confidential material.");
+    assert.equal(artifact.meta.summary, "mapped");
+  });
+  test("R3 hook denies traversal despite allowlist suffix", () => {
+    const r = evaluateHook({ tool_name: "Write", model: "opus", tool_input: { file_path: "../.omc/maestro/context/plan-evil.md" } });
+    assert.equal(r.decision, "deny");
+  });
+
+  test("v3 hook allow/deny matrix — opus read allowed", () => {
+    assert.strictEqual(evaluateHook({ tool: "Read", model: "opus", input: { path: "/any" } }).decision, "allow");
+  });
+
+  test("v3 hook allow/deny matrix — opus edit denied", () => {
+    const r = evaluateHook({ tool: "Edit", model: "opus", input: { path: "/src/foo.ts" } });
+    assert.equal(r.decision, "deny");
+    assert.match(r.reason, /dispatch to a worker/i);
+  });
+
+  test("v3 hook allow/deny matrix — opus bash git status allowed", () => {
+    assert.strictEqual(evaluateHook({ tool: "Bash", model: "opus", input: { command: "git status" } }).decision, "allow");
+  });
+
+  test("v3 hook allow/deny matrix — opus bash npm install denied", () => {
+    assert.strictEqual(evaluateHook({ tool: "Bash", model: "opus", input: { command: "npm install" } }).decision, "deny");
+  });
+
+  test("v3 hook allow/deny matrix — opus spawn opus denied", () => {
+    const r = evaluateHook({ tool: "Agent", model: "opus", input: { model: "opus" } });
+    assert.equal(r.decision, "deny");
+    assert.match(r.reason, /opus-spawning-opus/i);
+  });
+
+  test("v3 hook override flag allows safe tool + logs; Edit stays denied", () => {
+    const tmpHome = mkdtempSync(join(tmpdir(), "maestro-override-"));
+    const original = process.env.MAESTRO_STATE_DIR;
+    try {
+      process.env.MAESTRO_STATE_DIR = tmpHome;
+      // Override authorizes a SAFE tool (maestro CLI via Bash) and logs it.
+      const ok = evaluateHook({ tool: "Bash", model: "opus", input: { command: "node maestro.mjs route x" }, __maestro_allow_override: true });
+      assert.equal(ok.decision, "allow", "override authorizes a safe maestro CLI call");
+      // Edit is hard-blocked even WITH the override flag (cost/safety discipline).
+      const denied = evaluateHook({ tool: "Edit", model: "opus", input: { path: "/tmp/x" }, __maestro_allow_override: true });
+      assert.equal(denied.decision, "deny", "override never unlocks Edit for opus");
+      const ivFile = join(tmpHome, "interventions.jsonl");
+      assert.ok(existsSync(ivFile), "interventions file written");
+      const content = readFileSync(ivFile, "utf8");
+      assert.match(content, /"tool":"Bash"/);
+    } finally {
+      if (original === undefined) delete process.env.MAESTRO_STATE_DIR;
+      else process.env.MAESTRO_STATE_DIR = original;
+    }
+  });
+
+  // ---- v3: hook install/uninstall/status ----
+  test("v3 hook install is idempotent", () => {
+    const tmpHome = mkdtempSync(join(tmpdir(), "maestro-home-"));
+    const origHome = process.env.HOME;
+    const origProfile = process.env.USERPROFILE;
+    try {
+      process.env.HOME = tmpHome;
+      process.env.USERPROFILE = tmpHome;
+      const r1 = install();
+      const r2 = install();
+      assert.equal(r1.installed, true);
+      assert.equal(r2.installed, true);
+      assert.strictEqual(r1.hookPath, r2.hookPath);
+      uninstall();
+    } finally {
+      if (origHome === undefined) delete process.env.HOME;
+      else process.env.HOME = origHome;
+      if (origProfile === undefined) delete process.env.USERPROFILE;
+      else process.env.USERPROFILE = origProfile;
+    }
+  });
+
+  test("v3 hook uninstall removes only maestro entries", () => {
+    const tmpHome = mkdtempSync(join(tmpdir(), "maestro-home2-"));
+    const origHome = process.env.HOME;
+    const origProfile = process.env.USERPROFILE;
+    try {
+      process.env.HOME = tmpHome;
+      process.env.USERPROFILE = tmpHome;
+      const settingsPath = join(tmpHome, ".claude", "settings.json");
+      mkdirSync(dirname(settingsPath), { recursive: true });
+      writeFileSync(settingsPath, JSON.stringify({ hooks: { PreToolUse: [{ matcher: "other", hooks: [{ type: "command", command: "other-tool" }] }] } }));
+      install();
+      const r = uninstall();
+      assert.ok(r.removed >= 1, "uninstall removed at least the maestro PreToolUse entry");
+      const after = JSON.parse(readFileSync(settingsPath, "utf8"));
+      assert.ok(after.hooks.PreToolUse.some((e) => e.matcher === "other"), "unrelated hook preserved");
+      assert.ok(!after.hooks.PreToolUse.some((e) => e.matcher === "model=opus*"), "maestro matcher removed");
+    } finally {
+      if (origHome === undefined) delete process.env.HOME;
+      else process.env.HOME = origHome;
+      if (origProfile === undefined) delete process.env.USERPROFILE;
+      else process.env.USERPROFILE = origProfile;
+    }
+  });
+
+  test("v3 hook status reports installed state", () => {
+    const tmpHome = mkdtempSync(join(tmpdir(), "maestro-home3-"));
+    const origHome = process.env.HOME;
+    const origProfile = process.env.USERPROFILE;
+    try {
+      process.env.HOME = tmpHome;
+      process.env.USERPROFILE = tmpHome;
+      install();
+      const s = status();
+      assert.equal(s.preToolUse, true, "PreToolUse hook reported installed");
+      assert.equal(s.preCompact, true, "PreCompact lifecycle hook installed");
+      assert.equal(s.sessionStart, true, "SessionStart lifecycle hook installed");
+      uninstall();
+      const s2 = status();
+      assert.equal(s2.preToolUse, false, "status reflects removal");
+    } finally {
+      if (origHome === undefined) delete process.env.HOME;
+      else process.env.HOME = origHome;
+      if (origProfile === undefined) delete process.env.USERPROFILE;
+      else process.env.USERPROFILE = origProfile;
+    }
+  });
+
+  // ---- v3: init idempotency ----
+  test("v3 init creates the full scaffold on empty dir", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "maestro-init-"));
+    const r = initProject(tmp, { yes: true });
+    assert.ok(Array.isArray(r.created));
+    for (const d of ["state", "sessions", "storage", "agents", "commands", "skills"]) {
+      assert.ok(existsSync(join(tmp, ".claude", d)), `missing ${d}`);
+    }
+    assert.ok(existsSync(join(tmp, ".claude", "CLAUDE.md")));
+    assert.ok(existsSync(join(tmp, ".claude", "settings.json")));
+    assert.ok(existsSync(join(tmp, ".maestro.json")));
+  });
+
+  test("v3 init is idempotent without --force", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "maestro-init2-"));
+    initProject(tmp, { yes: true });
+    const r2 = initProject(tmp, { yes: true });
+    assert.equal(r2.skipped, true);
+  });
+
+  test("v3 init --force re-creates files", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "maestro-init3-"));
+    initProject(tmp, { yes: true });
+    const r2 = initProject(tmp, { yes: true, force: true });
+    assert.ok(Array.isArray(r2.created));
+  });
+
+  // ---- v3: thinking lookup ----
+  test("v3 thinking inventory is non-empty + has pre-mortem + user-pressure", () => {
+    const list = listThinkingFrameworks();
+    assert.ok(Array.isArray(list));
+    assert.ok(list.length >= 1, "should have at least one framework listed");
+    assert.ok(list.includes("pre-mortem"), "pre-mortem should be vendored");
+    assert.ok(list.includes("user-pressure"), "user-pressure should be vendored");
+  });
+
+  test("v3 thinking lookup by lane returns >=1 framework", () => {
+    const r = thinkingForLane("PLAN");
+    assert.ok(Array.isArray(r));
+    assert.ok(r.length >= 1);
+    assert.ok(r.includes("pre-mortem"));
+  });
+
+  // ---- v3: LÝ TRÍ injection into PLAN node prompt ----
+  test("v3 PLAN node prompt contains LÝ TRÍ rule", () => {
+    // Re-import NODES via dynamic import to read the freshly-edited module
+    return import("./maestro.mjs").then((m) => {
+      const prompt = m.NODES.PLAN.prompt;
+      assert.match(prompt, /LÝ TRÍ TRƯỚC ÁP LỰC/);
+      assert.match(prompt, /Có evidence cụ thể nào chứng minh phân tích của tôi sai không/);
+      assert.match(prompt, /best practice/);
+    });
+  });
+
+  test("v3 PLAN node prompt still contains all original content", () => {
+    return import("./maestro.mjs").then((m) => {
+      const prompt = m.NODES.PLAN.prompt;
+      assert.match(prompt, /CONSTRAINTS EXTRACTION/);
+      assert.match(prompt, /constraints_extracted/);
+    });
+  });
+
+  // ---- v3: end-to-end smoke ----
+  test("v3 e2e: init a project, route, list thinking", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "maestro-e2e-"));
+    const r1 = initProject(tmp, { yes: true });
+    assert.ok(Array.isArray(r1.created));
+    const r2 = listThinkingFrameworks();
+    assert.ok(r2.length >= 1, "thinking frameworks should be present");
+  });
+
+  test("harness scaffold: creates AGENTS.md, CLAUDE.md, settings.json, rules, hooks/block-rm.sh", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "maestro-harness-"));
+    writeFileSync(join(tmp, "package.json"), JSON.stringify({ name: "test-project", dependencies: { react: "^18" } }));
+    writeFileSync(join(tmp, "tsconfig.json"), "{}");
+    const r = spawnSync(process.execPath, [MAESTRO, "harness", "scaffold", "--force"], {
+      cwd: tmp, encoding: "utf8",
+    });
+    assert.equal(r.status, 0, `harness scaffold exited ${r.status}: ${r.stderr}`);
+    const exists = (p) => assert.ok(existsSync(join(tmp, p)), `missing ${p}`);
+    exists("AGENTS.md"); exists("CLAUDE.md");
+    exists(".claude/settings.json"); exists(".claude/rules/security.md"); exists(".claude/rules/testing.md");
+    exists(".claude/rules/typescript.md"); exists(".claude/rules/api.md");
+    exists(".claude/hooks/block-rm.sh");
+    exists(".warpfix.yaml");
+    // settings.json must NOT contain invalid "if" key
+    const settings = JSON.parse(readFileSync(join(tmp, ".claude/settings.json"), "utf8"));
+    assert.ok(!settings.if, "settings.json must not have 'if' key");
+    // AGENTS.md header must match PLAN template
+    const agents = readFileSync(join(tmp, "AGENTS.md"), "utf8");
+    assert.ok(agents.includes("Project:"), "AGENTS.md includes 'Project:' header");
+    assert.ok(agents.startsWith("# Project:"), "AGENTS.md has Project: header");
+  });
+
+  test("pack validate: rejects goal over 40 words", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "maestro-pack-"));
+    const longGoal = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twentyone twentytwo twentythree twentyfour twentyfive twentysix twentyseven twentyeight twentynine thirty thirtyone thirtytwo thirtythree thirtyfour thirtyfive thirtysix thirtyseven thirtyeight thirtynine forty fortyone";
+    const pack = { version: 1, flowId: "test", lane: "IMPLEMENT", goal: longGoal, budgetTokens: 500 };
+    const p = join(tmp, "pack.json");
+    writeFileSync(p, JSON.stringify(pack));
+    const r = spawnSync(process.execPath, [MAESTRO, "pack", "validate", "--file", p], {
+      env: { ...process.env, MAESTRO_STATE_DIR: tmp }, encoding: "utf8",
+    });
+    assert.equal(r.status, 2, "goal >40 words must exit 2");
+    const j = JSON.parse(r.stdout);
+    assert.ok(j.errors.some(e => e.includes("goal")), `error about goal: ${JSON.stringify(j.errors)}`);
+  });
+
+  test("pack validate: rejects oversized tokens", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "maestro-pack2-"));
+    const pack = { version: 1, flowId: "test", lane: "IMPLEMENT", goal: "test", budgetTokens: 500, mustRead: Array(20).fill("x".repeat(200)) };
+    const p = join(tmp, "pack.json");
+    writeFileSync(p, JSON.stringify(pack));
+    const r = spawnSync(process.execPath, [MAESTRO, "pack", "validate", "--file", p], {
+      env: { ...process.env, MAESTRO_STATE_DIR: tmp }, encoding: "utf8",
+    });
+    assert.equal(r.status, 2, "oversized pack must exit 2");
+  });
+
+  test("pack validate: accepts valid pack", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "maestro-pack3-"));
+    const pack = { version: 1, flowId: "test", lane: "IMPLEMENT", goal: "Short goal", budgetTokens: 500 };
+    const p = join(tmp, "pack.json");
+    writeFileSync(p, JSON.stringify(pack));
+    const r = spawnSync(process.execPath, [MAESTRO, "pack", "validate", "--file", p], {
+      env: { ...process.env, MAESTRO_STATE_DIR: tmp }, encoding: "utf8",
+    });
+    assert.equal(r.status, 0, "valid pack must exit 0");
+  });
+
+  test("harness scaffold: detects react/go/python/rust/next/node/flutter stacks", () => {
+    const stacks = [
+      ["react", { deps: { react: "^18" } }],
+      ["go", null, "go.mod"],
+      ["python", null, "pyproject.toml"],
+      ["rust", null, "Cargo.toml"],
+      ["next", { deps: { next: "^14" } }],
+      ["node", { deps: { express: "^4" } }],
+      ["flutter", null, "pubspec.yaml"],
+    ];
+    for (const [expected, pkgJson, manifest] of stacks) {
+      const tmp = mkdtempSync(join(tmpdir(), "maestro-stack-"));
+      if (pkgJson) writeFileSync(join(tmp, "package.json"), JSON.stringify({ name: "x", dependencies: pkgJson.deps }));
+      if (manifest) writeFileSync(join(tmp, manifest), "# test\n");
+      const r = spawnSync(process.execPath, [MAESTRO, "harness", "scaffold", "--force"], {
+        cwd: tmp, encoding: "utf8",
+      });
+      assert.equal(r.status, 0, `${expected}: exit ${r.status}`);
+      const agents = readFileSync(join(tmp, "AGENTS.md"), "utf8");
+      assert.ok(agents.includes(expected), `AGENTS.md for ${expected} should mention '${expected}', got: ${agents.split('\\n')[1]}`);
+    }
+  });
+
+  test("v3 e2e: hook allows a legitimate opus read", () => {
+    const r = evaluateHook({ tool: "Read", model: "opus", input: { path: "/src/foo.ts" } });
+    assert.equal(r.decision, "allow");
+  });
+
+// ===========================================================================
+// v6 EXPERIENCE-BASED LEARNING (NOT RL) POLICY LAYER
+// ===========================================================================
+describe("maestro v6 RL (NOT RL) policy", () => {
+  test("stepReward: clean first-try beats retry beats escalate beats blocked", () => {
+    assert.equal(stepReward({ result: "done", attempts: 1 }), RL_REWARDS.firstTry);
+    assert.equal(stepReward({ result: "done", attempts: 2 }), RL_REWARDS.second);
+    assert.equal(stepReward({ result: "done", attempts: 4 }), RL_REWARDS.late);
+    assert.equal(stepReward({ result: "retry" }), RL_REWARDS.retry);
+    assert.equal(stepReward({ result: "escalate" }), RL_REWARDS.escalate);
+    assert.equal(stepReward({ result: "blocked" }), RL_REWARDS.blocked);
+    assert.ok(RL_REWARDS.firstTry > RL_REWARDS.second && RL_REWARDS.second > RL_REWARDS.late);
+    assert.ok(RL_REWARDS.retry > RL_REWARDS.escalate && RL_REWARDS.escalate > RL_REWARDS.blocked);
+  });
+
+  test("rlStateKey: abstract flow|node, uppercased", () => {
+    assert.equal(rlStateKey("feature", "plan"), "FEATURE|PLAN");
+    assert.equal(rlStateKey(null, null), "ANY|?");
+  });
+
+  test("computeTrajectoryReturns: discounted return credits early setup steps", () => {
+    const steps = computeTrajectoryReturns("FEATURE", [
+      { node: "DISCOVERY", result: "done", attempts: 1, action: "parallel" },
+      { node: "PLAN", result: "done", attempts: 1, action: "tdd" },
+    ]);
+    // last step G = 1.0; first step G = 1 + 0.9*1 = 1.9 (earlier step gets MORE credit)
+    assert.equal(steps[1].G, 1);
+    assert.equal(steps[0].G, 1.9);
+    assert.ok(steps[0].G > steps[1].G, "setup step earns more discounted return");
+  });
+
+  test("updatePolicyFromTrajectory + policyBestAction: senior action wins over intern action", () => {
+    const policy = { version: 1, episodes: 0, Q: {} };
+    // senior: clean first-try plan
+    updatePolicyFromTrajectory(policy, "FEATURE", [
+      { node: "PLAN", result: "done", attempts: 1, action: "tdd-red-first" },
+    ]);
+    // intern: same node, messy — retry then late done
+    updatePolicyFromTrajectory(policy, "FEATURE", [
+      { node: "PLAN", result: "retry", attempts: 1, action: "vague-plan" },
+      { node: "PLAN", result: "done", attempts: 3, action: "vague-plan" },
+    ]);
+    const best = policyBestAction(policy, "FEATURE|PLAN");
+    assert.equal(best.action, "tdd-red-first", "policy recommends the senior action");
+    assert.ok(best.q > 0, "senior action has positive expected return");
+    assert.equal(policy.episodes, 2, "two episodes folded");
+  });
+
+  test("policyBestAction: unseen state -> null", () => {
+    assert.equal(policyBestAction({ Q: {} }, "FEATURE|NOPE"), null);
+  });
+
+  test("policy CLI: drive done auto-ingests trajectory into policy.json", () => {
+    const { stateDir } = runFresh(["drive", "start", "BUGFIX"]);
+    // BUGFIX has 5 nodes; walk them all, tagging actions
+    for (const act of ["repro-min", "five-whys", "min-diff", "map-reduce", "lesson"]) {
+      const r = runWith(stateDir, ["drive", "done", "--pass", "true", "--action", act]);
+      assert.equal(r.code, 0);
+    }
+    const r = runWith(stateDir, ["policy", "best", "--flow", "BUGFIX"]);
+    assert.equal(r.code, 0);
+    const j = JSON.parse(r.stdout);
+    assert.equal(j.episodes, 1, "one episode learned from the driven flow");
+    const repro = j.goldenPath.find(p => p.node === "REPRODUCE");
+    assert.ok(repro && repro.bestAction === "repro-min", "REPRODUCE learned its tagged action");
+  });
+
+  test("policy CLI: suggest returns senior move; clear resets", () => {
+    const { stateDir } = runFresh(["policy", "ingest", "--flow", "FEATURE",
+      "--history", JSON.stringify([{ node: "EXECUTE", result: "done", attempts: 1, action: "parallel" }])]);
+    let r = runWith(stateDir, ["policy", "suggest", "--flow", "FEATURE", "--node", "EXECUTE"]);
+    assert.equal(r.code, 0);
+    assert.equal(JSON.parse(r.stdout).recommendedAction, "parallel");
+    r = runWith(stateDir, ["policy", "clear"]);
+    assert.equal(r.code, 0);
+    r = runWith(stateDir, ["policy", "suggest", "--flow", "FEATURE", "--node", "EXECUTE"]);
+    assert.equal(JSON.parse(r.stdout).learned, false, "cleared policy has no learning");
+  });
+});
+
+// ===========================================================================
+// v6 SKILL CATALOG — domain → installed skill folder mapping
+// ===========================================================================
+describe("maestro v6 skill catalog", () => {
+  test("detectDomains: 'build a react landing page' includes FE", () => {
+    const d = detectDomains("build a react landing page");
+    assert.ok(d.includes("FE"), `FE expected, got ${JSON.stringify(d)}`);
+    assert.ok(d.includes("CROSS"), "CROSS always included");
+  });
+
+  test("detectDomains: 'fix the flutter layout' includes MOBILE", () => {
+    const d = detectDomains("fix the flutter layout");
+    assert.ok(d.includes("MOBILE"), `MOBILE expected, got ${JSON.stringify(d)}`);
+    assert.ok(d.includes("CROSS"), "CROSS always included");
+  });
+
+  test("detectDomains: every result includes CROSS", () => {
+    for (const p of ["", "do something", "deploy to kubernetes", "fix the postgres api"]) {
+      const d = detectDomains(p);
+      assert.ok(d.includes("CROSS"), `CROSS missing for prompt "${p}": ${JSON.stringify(d)}`);
+    }
+  });
+
+  test("SKILL_CATALOG: every domain key is non-empty array of strings", () => {
+    for (const key of Object.keys(SKILL_CATALOG)) {
+      const v = SKILL_CATALOG[key];
+      assert.ok(Array.isArray(v), `${key} should be an array`);
+      assert.ok(v.length > 0, `${key} should be non-empty`);
+      for (const s of v) assert.equal(typeof s, "string", `${key} entry should be string`);
+    }
+  });
+
+  test("CLI: skills-for '<request>' prints { domains, skills }", () => {
+    const { stdout, code } = runFresh(["skills-for", "build a react landing page"]);
+    assert.equal(code, 0, "skills-for exits 0");
+    const j = JSON.parse(stdout);
+    assert.ok(Array.isArray(j.domains), "domains is an array");
+    assert.ok(Array.isArray(j.skills), "skills is an array");
+    assert.ok(j.domains.includes("FE"), "FE detected");
+    assert.ok(j.domains.includes("CROSS"), "CROSS included");
+    assert.ok(j.skills.length > 0, "skills non-empty");
+    assert.ok(j.skills.includes("react-best-practices"), "react-best-practices recommended for FE");
+    assert.equal(typeof j.skillLoadHint, "string", "skillLoadHint is a string");
+  });
+});
+
+// ---- v9: Agent Status Bar (SF-1) + Knowledge Reuse Layer (SF-2) ----
+describe("v9 status bar + knowledge reuse", () => {
+  test("brief renders a code-maintained Agent Status block at the end", () => {
+    const { stdout, code } = runFresh(["brief", "--lane", "IMPLEMENT", "--task", "fix the db migration"]);
+    assert.equal(code, 0);
+    assert.ok(stdout.includes("## Agent Status (code-maintained"), "status bar missing in brief");
+    assert.ok(/remaining step budget: \d+/.test(stdout), "status bar must include step budget K/V");
+    assert.ok(stdout.indexOf("## Agent Status") > stdout.indexOf("## Required return shape"), "status bar must be near the END of the brief");
+    assert.ok(!stdout.includes("s => s.required"), "arrow-function template bug must be gone");
+  });
+
+  test("knowledge record then suggest returns the matching cross-project task", () => {
+    const { stateDir } = runFresh(["knowledge", "list"]);
+    const r1 = runWith(stateDir, ["knowledge", "record", "--family", "db-migration-phantom-table",
+      "--symptoms", "spec references table not in migrations", "--root-cause", "recount from Flyway ground truth",
+      "--solution", "recount V0-V13", "--intent", "bug_fix"]);
+    assert.equal(JSON.parse(r1.stdout).ok, true, "record failed");
+    const out = runWith(stateDir, ["knowledge", "suggest", "phantom table in migration"]);
+    const j = JSON.parse(out.stdout);
+    assert.ok(j.results.length >= 1, "suggest must retrieve the recorded task");
+    assert.equal(j.results[0].intent, "bug_fix");
+  });
+
+  test("knowledge suggest does not retrieve an unrelated task", () => {
+    const { stateDir } = runFresh(["knowledge", "list"]);
+    runWith(stateDir, ["knowledge", "record", "--family", "payment-timeout", "--symptoms", "stripe webhook 504 timeout", "--solution", "add idempotency key", "--intent", "bug_fix"]);
+    const out = runWith(stateDir, ["knowledge", "suggest", "database migration phantom table"]);
+    const j = JSON.parse(out.stdout);
+    assert.ok(!j.results.some((r) => r.taskFamily === "payment-timeout"), "unrelated task should not be retrieved");
+  });
+
+  test("knowledge distill writes a doc only at support >= 2", () => {
+    const { stateDir } = runFresh(["knowledge", "list"]);
+    // 1 record → skip
+    runWith(stateDir, ["knowledge", "record", "--family", "single-family", "--symptoms", "x", "--solution", "y"]);
+    let d = JSON.parse(runWith(stateDir, ["knowledge", "distill"]).stdout);
+    assert.equal(d.written.length, 0, "support<2 must be skipped");
+    // 2nd record → doc written with contextual prefix + evidence
+    runWith(stateDir, ["knowledge", "record", "--family", "single-family", "--symptoms", "x2", "--solution", "y2"]);
+    d = JSON.parse(runWith(stateDir, ["knowledge", "distill"]).stdout);
+    assert.equal(d.written.length, 1, "support=2 must write the doc");
+    const docPath = join(stateDir, "knowledge", "docs", "single-family.md");
+    assert.ok(existsSync(docPath), "doc file must exist");
+    const doc = readFileSync(docPath, "utf8");
+    assert.ok(doc.includes("> Applies when:"), "contextual-retrieval prefix missing");
+    assert.ok(doc.includes("> Evidence:"), "evidence provenance missing");
+  });
+});
+
+// ---- v9 Batch 1: lessons verify/curator/compile + trajectory + constraint enforce ----
+describe("v9 learning layer (verify/curator/compile/trajectory)", () => {
+  test("lessons verify auto-gates on a runnable test (exit 0)", () => {
+    const { stateDir } = runFresh(["lessons", "list"]);
+    writeFileSync(join(stateDir, "evid.test.mjs"), "console.log('ok');\n", "utf8");
+    runWith(stateDir, ["lessons", "add", "--lane", "FIX", "--rule", "read before write", "--why", "data loss"]);
+    const out = runWith(stateDir, ["lessons", "verify", "--id", "L001", "--evidence", join(stateDir, "evid.test.mjs")]);
+    assert.equal(JSON.parse(out.stdout).verified, true, "auto-gate must verify when test exits 0");
+    // evidence missing → rejected (evaluation, not prose)
+    const bad = runWith(stateDir, ["lessons", "verify", "--id", "L001", "--evidence", join(stateDir, "nonexistent.mjs")]);
+    assert.equal(JSON.parse(bad.stdout).ok, false, "non-runnable evidence must be rejected");
+  });
+
+  test("lessons curator prunes non-prose rules (L036-style)", () => {
+    const { stateDir } = runFresh(["lessons", "curator"]);
+    seedLessons(stateDir, [{ id: "L036", lane: "ANY", rule: "graph_ppr_lock_async_contract", why: "", hits: 9, verified: false, addedAt: new Date(Date.now() - 31 * 864e5).toISOString() }]);
+    const out = JSON.parse(runWith(stateDir, ["lessons", "curator"]).stdout);
+    assert.ok(out.pruned.some((x) => x.id === "L036" && x.reason === "non-prose"), "non-prose lesson must be pruned");
+  });
+
+  test("lessons compile writes a requireReadFirst constraint that PreToolUse enforces", () => {
+    const { stateDir } = runFresh(["lessons", "list"]);
+    writeFileSync(join(stateDir, "evid.test.mjs"), "console.log('ok');\n", "utf8");
+    runWith(stateDir, ["lessons", "add", "--lane", "FIX", "--rule", "always read before write", "--why", "x"]);
+    runWith(stateDir, ["lessons", "verify", "--id", "L001", "--evidence", join(stateDir, "evid.test.mjs")]);
+    // bump activationRate so compile's >=0.15 gate passes
+    const l = JSON.parse(readFileSync(join(stateDir, "lessons.json"), "utf8"));
+    l.find((x) => x.id === "L001").activationRate = 0.9;
+    writeFileSync(join(stateDir, "lessons.json"), JSON.stringify(l), "utf8");
+    const c = JSON.parse(runWith(stateDir, ["lessons", "compile"]).stdout);
+    assert.ok(c.written.includes("L001"), "lesson must compile to a constraint");
+    const constraints = JSON.parse(readFileSync(join(stateDir, "constraints", "constraints.json"), "utf8"));
+    assert.ok(constraints[0].check.requireReadFirst, "constraint must be requireReadFirst");
+    // enforce: Edit without prior Read → deny (via MAESTRO_CONSTRAINTS_FILE env)
+    const prev = process.env.MAESTRO_CONSTRAINTS_FILE;
+    process.env.MAESTRO_CONSTRAINTS_FILE = join(stateDir, "constraints", "constraints.json");
+    try {
+      const res = evaluateHook({ tool: "Edit", model: "haiku", input: { filePath: "D:/not-read.js" } });
+      assert.equal(res.decision, "deny", "Edit without Read must be denied by compiled constraint");
+      assert.match(res.reason, /C001|CONSTRAINT/);
+    } finally { if (prev) process.env.MAESTRO_CONSTRAINTS_FILE = prev; else delete process.env.MAESTRO_CONSTRAINTS_FILE; }
+  });
+
+  test("trajectory record/show is append-only and immutable", () => {
+    const { stateDir } = runFresh(["trajectory", "record", "--flow", "F1", "--event", "gate:verify", "--data", "ACCEPT"]);
+    const f = join(stateDir, "trajectories", "F1.jsonl");
+    assert.ok(existsSync(f));
+    const line1 = readFileSync(f, "utf8").trim();
+    runWith(stateDir, ["trajectory", "record", "--flow", "F1", "--event", "gate:verify", "--data", "BOUNCE"]);
+    const line2 = readFileSync(f, "utf8").trim();
+    assert.ok(line1.startsWith(line2.split("\n")[0]), "first line must be preserved (append-only)");
+    const show = JSON.parse(runWith(stateDir, ["trajectory", "show", "F1"]).stdout);
+    assert.equal(show.events.length, 2);
+  });
+});
+
+// ---- v9 Batch 2: harness run/trend/baseline/compare (Task 8 + SF-4) ----
+describe("v9 harness (real golden fixtures + Pass^k + significance)", () => {
+  test("harness run executes golden fixtures and appends eval.jsonl", () => {
+    const { stateDir } = runFresh(["harness", "run"]);
+    const out = JSON.parse(runWith(stateDir, ["harness", "run"]).stdout);
+    assert.ok(out.results.length >= 1, "at least one golden must run");
+    assert.ok(out.passed >= 1, "at least one golden must pass");
+    const evals = readFileSync(join(stateDir, "eval.jsonl"), "utf8").trim().split("\n").filter(Boolean);
+    assert.ok(evals.some((l) => l.includes("001-route-debug")), "eval.jsonl must record golden 001");
+  });
+
+  test("harness run --filter restricts to matching goldens", () => {
+    const { stateDir } = runFresh(["harness", "run"]);
+    const out = JSON.parse(runWith(stateDir, ["harness", "run", "--filter", "001"]).stdout);
+    assert.equal(out.results.length, 1, "filter must select exactly golden 001");
+    assert.equal(out.passed, 1, "golden 001 (debug) must pass");
+  });
+
+  test("harness compare requires a baseline first", () => {
+    const { stateDir } = runFresh(["harness", "compare"]);
+    const out = JSON.parse(runWith(stateDir, ["harness", "compare"]).stdout);
+    assert.ok(out.error && /baseline/i.test(out.error), "compare without baseline must error");
+  });
+
+  test("harness compare returns ok when baseline matches current", () => {
+    const { stateDir } = runFresh(["harness", "run"]);
+    runWith(stateDir, ["harness", "run"]);
+    runWith(stateDir, ["harness", "baseline"]);
+    const out = JSON.parse(runWith(stateDir, ["harness", "compare"]).stdout);
+    assert.equal(out.ok, true, "stable baseline must compare ok");
+    assert.ok("passK" in out, "Pass^k metric must be reported");
+  });
+});
+
+// ---- v9 Batch 3: plan / verify / git nodes (Task 14/16/17) ----
+describe("v9 plan/verify/git nodes", () => {
+  test("plan review flags missing constitution + user stories + interfaces", () => {
+    const { stateDir } = runFresh(["plan", "new", "x"]);
+    const badPlan = join(stateDir, "bad.md");
+    writeFileSync(badPlan, "# Feature\n\n## Task 1\n- [ ] implement login\n- [ ] write tests\n");
+    const out = JSON.parse(runWith(stateDir, ["plan", "review", badPlan]).stdout);
+    assert.equal(out.score, "REVISE");
+    assert.ok(out.gaps.some((g) => /constitution/i.test(g)), "must flag missing Constitution");
+    assert.ok(out.gaps.some((g) => /user stor/i.test(g)), "must flag missing user stories");
+    assert.ok(out.gaps.some((g) => /Interfaces/i.test(g)), "must flag missing Interfaces");
+  });
+
+  test("plan new writes a spec-kit header template", () => {
+    const { stateDir } = runFresh(["plan", "new", "build auth"]);
+    const out = JSON.parse(runWith(stateDir, ["plan", "new", "build auth"]).stdout);
+    assert.ok(out.file, "plan file path returned");
+    assert.ok(existsSync(out.file), "plan file must exist");
+    const body = readFileSync(out.file, "utf8");
+    assert.ok(body.includes("Global Constraints"), "template must include Global Constraints");
+    assert.ok(body.includes("Constitution Check"), "template must include Constitution GATE");
+  });
+
+  test("verify BOUNCEs a report without fresh command output (iron law)", () => {
+    const { stateDir } = runFresh(["verify", "x"]);
+    const rep = join(stateDir, "report.md");
+    writeFileSync(rep, "tests pass, all good\n");
+    const out = JSON.parse(runWith(stateDir, ["verify", rep]).stdout);
+    assert.equal(out.decision, "BOUNCE");
+    assert.match(out.reason, /evidence|command output|exit/i);
+  });
+
+  test("verify ACCEPTs a report with exit code + red-green evidence", () => {
+    const { stateDir } = runFresh(["verify", "x"]);
+    const rep = join(stateDir, "report.md");
+    writeFileSync(rep, "run: node --test\n0 failures\nexit code: 0\nMUST FAIL phase: test failed after revert\n");
+    const out = JSON.parse(runWith(stateDir, ["verify", rep]).stdout);
+    assert.equal(out.decision, "ACCEPT");
+  });
+
+  test("git ensure creates a feature branch off main", () => {
+    const repo = mkdtempSync(join(tmpdir(), "maestro-git-"));
+    try {
+      spawnSync("git", ["init", "-q", "-b", "main"], { cwd: repo, encoding: "utf8" });
+      spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init", "--no-verify"], { cwd: repo, encoding: "utf8" });
+      const { stateDir } = runFresh(["git", "ensure"]);
+      const out = JSON.parse(runWith(stateDir, ["git", "ensure", "--cwd", repo, "--name", "feat/x"]).stdout);
+      assert.equal(out.created, true, "branch must be created");
+      assert.equal(out.branch, "feat/x");
+    } finally { rmSync(repo, { recursive: true, force: true }); }
+  });
+
+  test("git ensure blocks branch creation on a dirty main tree", () => {
+    const repo = mkdtempSync(join(tmpdir(), "maestro-git2-"));
+    try {
+      spawnSync("git", ["init", "-q", "-b", "main"], { cwd: repo, encoding: "utf8" });
+      spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init", "--no-verify"], { cwd: repo, encoding: "utf8" });
+      writeFileSync(join(repo, "dirty.txt"), "x", "utf8");
+      const { stateDir } = runFresh(["git", "ensure"]);
+      const out = JSON.parse(runWith(stateDir, ["git", "ensure", "--cwd", repo, "--name", "feat/y"]).stdout);
+      assert.ok(out.blocked && /WIP|uncommitted/i.test(out.blocked), "dirty main must block: " + JSON.stringify(out.blocked));
+    } finally { rmSync(repo, { recursive: true, force: true }); }
   });
 });

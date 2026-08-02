@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "allow": ["Bash({build-cmd}:*)", "Bash({test-cmd}:*)", "Bash(git:*)"],
+    "deny": ["Read(.env*)"],
+    "ask": ["Write(src/**)"]
+  },
+  "hooks": {
+    "PreToolUse": [{
+      "matcher": "Bash",
+      "hooks": [{
+        "type": "command",
+        "command": ".claude/hooks/block-rm.sh",
+        "timeout": 10
+      }]
+    }]
+  }
+}
