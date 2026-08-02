@@ -2650,11 +2650,8 @@ async function knowledgeCmd(args) {
     if (!query) { print({ error: `knowledge ${op} <task description or bug signature>` }); process.exitCode = 2; return; }
     const tasks = loadKnowledgeTasks();
     const intent = intentFromLane(classify(query).lane);
-    const corpus = tasks.map((t) => ({
-      id: t.id, text: `${t.taskFamily} ${t.symptoms} ${t.rootCause} ${t.solutionSummary}`,
-      projectId: t.projectId, projectName: t.projectName, stack: (t.stack || []).join(" "),
-      outcome: t.outcome, ts: t.ts, intent: t.intent,
-    }));
+    // corpus keeps the FULL task record (doc carries taskFamily/solutionSummary/rootCause)
+    const corpus = tasks.map((t) => ({ ...t, text: `${t.taskFamily} ${t.symptoms} ${t.rootCause} ${t.solutionSummary}` }));
     const index = buildBM25Index(corpus);
     const scored = bm25Score(index, query).slice(0, 8);
     // Criticism-based: bug query → match normalized signature (ch3:664, AgentReuse)
@@ -2688,12 +2685,14 @@ async function knowledgeCmd(args) {
       } catch { /* dense is a bonus — BM25 still primary */ }
     }
     // Rerank (SF-3): cross-encoder reordering when a reranker is configured (local-bge / aibox).
+    // ACTIVE by default (maestro-config.mjs reranker.backend = "local-bge"). Reports status.
     const rk = resolveConfig().reranker;
+    let reranked = false;
     if (rk.backend !== "none" && seen.size > 1) {
       try {
         const ranked = [...seen.values()].sort((a, b) => b.score - a.score).slice(0, 8);
         const scores = rerankLocal(query, ranked.map((r) => r.doc.text || ""));
-        if (scores) ranked.forEach((r, i) => { const cur = seen.get(r.id); if (cur && Number.isFinite(scores[i])) cur.score += scores[i]; });
+        if (scores) { reranked = true; ranked.forEach((r, i) => { const cur = seen.get(r.id); if (cur && Number.isFinite(scores[i])) cur.score += scores[i]; }); }
       } catch { /* rerank is a bonus */ }
     }
     const now = Date.now();
@@ -2704,7 +2703,12 @@ async function knowledgeCmd(args) {
       .sort((a, b) => b.final - a.final)
       .slice(0, 5)
       .map((r) => ({ id: r.id, taskFamily: r.doc.taskFamily, intent: r.doc.intent, projectName: r.doc.projectName, projectId: r.doc.projectId, score: +r.final.toFixed(3), rootCause: r.doc.rootCause, solution: r.doc.solutionSummary, planPath: r.doc.planPath }));
-    print({ intent, results, matched: results.length });
+    print({
+      intent, results, matched: results.length,
+      retrieval: ["bm25", ...(process.env.AIBOX_EMBEDDING_KEY || process.env.ANTHROPIC_AUTH_TOKEN ? ["dense"] : []), ...(rk.backend !== "none" ? ["rerank"] : [])],
+      rerank: rk.backend !== "none" ? (reranked ? "active" : "skipped") : "off",
+      rerankModel: rk.model,
+    });
     return;
   }
   if (op === "rerank") {
@@ -2720,6 +2724,20 @@ async function knowledgeCmd(args) {
     return;
   }
   if (op === "list") { print({ tasks: loadKnowledgeTasks().length, docs: existsSync(KNOWLEDGE_DOCS) ? readdirSync(KNOWLEDGE_DOCS).filter((f) => f.endsWith(".md")).length : 0 }); return; }
+  if (op === "status") {
+    // Show which retrieval components are ACTIVE — so you can verify rerank is on.
+    const emb = resolveConfig().embedding;
+    const rk = resolveConfig().reranker;
+    const py = findPython();
+    const script = join(SCRIPT_DIR, "rerank-local.py");
+    const rerankReady = rk.backend !== "none" && py && existsSync(script);
+    print({
+      embedding: { model: emb.model, baseUrl: emb.baseUrl, backend: emb.backend, keyConfigured: !!(process.env.AIBOX_EMBEDDING_KEY || process.env.ANTHROPIC_AUTH_TOKEN) },
+      rerank: { backend: rk.backend, model: rk.model, python: py || "(not found)", ready: rerankReady },
+      retrievalPipeline: ["bm25", ...(process.env.AIBOX_EMBEDDING_KEY || process.env.ANTHROPIC_AUTH_TOKEN ? ["dense"] : []), ...(rerankReady ? ["rerank ✓ ACTIVE"] : ["rerank (not ready)"])],
+    });
+    return;
+  }
   if (op === "index") {
     // SF-3: embed records and write a cache for dense retrieval (async — best-effort).
     embedRemote(["probe"]).then((vecs) => {
@@ -2770,16 +2788,25 @@ function similarPastWork(task, lane) {
     const tasks = loadKnowledgeTasks();
     if (!tasks.length) return null;
     const query = String(task || "");
-    const corpus = tasks.map((t) => ({
-      id: t.id, text: `${t.taskFamily} ${t.symptoms} ${t.rootCause} ${t.solutionSummary}`,
-      projectId: t.projectId, projectName: t.projectName, outcome: t.outcome, ts: t.ts, intent: t.intent,
-    }));
+    const corpus = tasks.map((t) => ({ ...t, text: `${t.taskFamily} ${t.symptoms} ${t.rootCause} ${t.solutionSummary}` }));
     const index = buildBM25Index(corpus);
-    const scored = bm25Score(index, query).filter((r) => r.doc.outcome !== "failed").slice(0, 3);
+    let scored = bm25Score(index, query).filter((r) => r.doc.outcome !== "failed").slice(0, 5);
     if (!scored.length) return null;
+    // Rerank the top-5 by cross-encoder when a reranker is active (SF-3).
+    if (resolveConfig().reranker.backend !== "none" && scored.length > 1) {
+      try {
+        const scores = rerankLocal(query, scored.map((r) => r.doc.text || ""));
+        if (scores) {
+          const pairs = scored.map((r, i) => ({ r, s: Number.isFinite(scores[i]) ? scores[i] : 0 }));
+          pairs.sort((a, b) => b.s - a.s);
+          scored = pairs.map((p) => p.r);
+        }
+      } catch { /* keep BM25 order */ }
+    }
+    const top = scored.slice(0, 3);
     return [
       `## Similar past work (cross-project reuse — prefer these over re-researching)`,
-      ...scored.map((r) => `- [${r.doc.taskFamily}] ${r.doc.projectName || r.doc.projectId}: ${r.doc.solutionSummary || r.doc.rootCause}${r.doc.planPath ? ` (plan: ${r.doc.planPath})` : ""}`),
+      ...top.map((r) => `- [${r.doc.taskFamily}] ${r.doc.projectName || r.doc.projectId}: ${r.doc.solutionSummary || r.doc.rootCause}${r.doc.planPath ? ` (plan: ${r.doc.planPath})` : ""}`),
       `> Only reuse as a starting point — adapt to THIS project's stack and verify with fresh tests.`,
     ].join("\n");
   } catch { return null; }
