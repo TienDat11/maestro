@@ -179,6 +179,15 @@ const DANGEROUS_BASH_PATTERNS = [
   /\\\\/,                // backslash continuation
 ];
 
+// SF-6 semantic danger detection (ch5:120 — semantic parsing over keyword blacklists):
+// catches destructive commands HIDDEN inside otherwise-legitimate shell (find -exec, curl -o).
+const SEMANTIC_DANGEROUS = [
+  { re: /find\s+[^|&]*?\s*-exec\s+(rm|sh|bash|mkfs|dd|chmod\s+[0-7]{3,4})\b/i, why: 'find -exec hides a destructive command' },
+  { re: /(curl|wget)\b[^|&]*?\s+-o\s+(\/etc\/|\.bashrc|\.profile|\.zshrc|\.ssh\/(authorized_keys|config)|crontab)/i, why: 'remote download writing to a system path' },
+  { re: /rm\s+-rf\s+\/(?!tmp|var\/tmp)/, why: 'recursive delete near filesystem root' },
+  { re: /(sudo\s+)?dd\s+if=.*of=\/dev\/(sda|sdb|sdc|nvme)/i, why: 'dd writing to a raw disk device' },
+];
+
 function evaluate(call) {
   const tool = call.tool_name || call.tool;
   const model = call.model || 'unknown';
@@ -199,6 +208,12 @@ function evaluate(call) {
   // Compiled constraints from verified lessons (Task 6 / SF-6).
   const cBlock = checkConstraints(tool, input);
   if (cBlock) return cBlock;
+  // SF-6 semantic Bash danger — ALL models (ch5:120): catches hidden destructive commands.
+  if (tool === 'Bash') {
+    const cmd = String(input.command || '');
+    const danger = SEMANTIC_DANGEROUS.find((d) => d.re.test(cmd));
+    if (danger) return { decision: 'deny', reason: `bash: ${danger.why}` };
+  }
   // ────────────────────────────────────────────────────────────────────────────
 
   const isOpus = OPUS_MODELS.has(model);

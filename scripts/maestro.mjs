@@ -3245,7 +3245,28 @@ function reviewCmd(args) {
     print({ decision: count > 0 ? "BOUNCE" : "ACCEPT", findings: count, note: count > 0 ? "adversarial findings exist → fixer handles them" : "0 findings after adversarial attack → accept" });
     return;
   }
-  print({ error: `unknown review op '${sub}'`, ops: ["adversarial", "verdict"] });
+  if (sub === "twoaxis") {
+    // mattpocock two-axis CODE_REVIEW (E17): Standards+smell / Spec as 2 parallel briefs.
+    const f = parseFlags(args.slice(1));
+    const base = f.diff || "HEAD";
+    print({
+      mode: "TWO_AXIS_REVIEW",
+      diffBase: base,
+      briefs: [
+        {
+          axis: "standards",
+          prompt: `Review the diff since ${base} against the repo's coding standards + Fowler smell baseline (Mysterious Name, Duplicated Code, Feature Envy, Data Clumps, Primitive Obsession, Repeated Switches, Shotgun Surgery, Divergent Change, Speculative Generality, Message Chains, Middle Man, Refused Bequest). Smells are labelled heuristics, NOT hard violations; a documented repo standard overrides the baseline; skip what tooling already enforces. Report findings with file:line.`,
+        },
+        {
+          axis: "spec",
+          prompt: `Review the diff since ${base} against the originating spec${f.spec ? ` at ${f.spec}` : ""} (issue/PRD). Does the code faithfully implement it? Report findings with file:line. If no spec is found, say 'no spec available' explicitly.`,
+        },
+      ],
+      note: "Dispatch these 2 briefs as PARALLEL sub-agents (mattpocock two-axis), then aggregate both axes' findings — do not run them in one context.",
+    });
+    return;
+  }
+  print({ error: `unknown review op '${sub}'`, ops: ["adversarial", "verdict", "twoaxis"] });
   process.exitCode = 2;
 }
 

