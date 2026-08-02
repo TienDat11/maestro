@@ -25,8 +25,8 @@ const SKILL_ROOT = resolve(SCRIPT_DIR, '..');
 function stateDir() {
   return process.env.MAESTRO_STATE_DIR || join(SKILL_ROOT, '.omc', 'maestro');
 }
-const READ_TRACE_FILE = join(stateDir(), 'read-trace.json');
 const TOOL_LOG_FILE = join(stateDir(), 'tool-log.jsonl');
+function readTracePath() { return join(stateDir(), 'read-trace.json'); }
 
 const READ_TRACE_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -37,8 +37,9 @@ function absPath(p) {
 
 function loadReadTrace() {
   try {
-    if (existsSync(READ_TRACE_FILE)) {
-      const raw = readFileSync(READ_TRACE_FILE, 'utf8');
+    const f = readTracePath();
+    if (existsSync(f)) {
+      const raw = readFileSync(f, 'utf8');
       const d = JSON.parse(raw);
       const now = Date.now();
       const reads = Array.isArray(d.reads)
@@ -51,9 +52,9 @@ function loadReadTrace() {
 }
 
 function saveReadTrace(paths) {
-  mkdirSync(dirname(READ_TRACE_FILE), { recursive: true });
+  mkdirSync(dirname(readTracePath()), { recursive: true });
   const now = Date.now();
-  writeFileSync(READ_TRACE_FILE, JSON.stringify({ reads: Object.fromEntries([...paths].map((p) => [p, now])) }), 'utf8');
+  writeFileSync(readTracePath(), JSON.stringify({ reads: Object.fromEntries([...paths].map((p) => [p, now])) }), 'utf8');
 }
 
 function recordRead(filePath) {

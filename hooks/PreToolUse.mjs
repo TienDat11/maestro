@@ -20,19 +20,22 @@ function normalizePath(p) {
 // P0-2: read-before-edit guard. Track read files via session state file.
 // Each hook invocation is a fresh process, so in-memory state is impossible.
 // Use .omc/maestro/read-trace.json as a session-spanning registry.
-// v9.3: honour MAESTRO_STATE_DIR so hooks and the runtime share the same store.
+// v9.3: honour MAESTRO_STATE_DIR (resolved at CALL time so tests can isolate).
 const HOOK_DIR = dirname(fileURLToPath(import.meta.url));
 const SKILL_ROOT = pathResolve(HOOK_DIR, '..');
-const READ_TRACE_FILE = process.env.MAESTRO_STATE_DIR
-  ? join(process.env.MAESTRO_STATE_DIR, 'read-trace.json')
-  : pathResolve(SKILL_ROOT, '.omc', 'maestro', 'read-trace.json');
+function readTracePath() {
+  return process.env.MAESTRO_STATE_DIR
+    ? join(process.env.MAESTRO_STATE_DIR, 'read-trace.json')
+    : pathResolve(SKILL_ROOT, '.omc', 'maestro', 'read-trace.json');
+}
 
 const READ_TRACE_TTL_MS = 24 * 60 * 60 * 1000;
 
 function loadReadTrace() {
   try {
-    if (existsSync(READ_TRACE_FILE)) {
-      const raw = readFileSync(READ_TRACE_FILE, 'utf8');
+    const f = readTracePath();
+    if (existsSync(f)) {
+      const raw = readFileSync(f, 'utf8');
       const d = JSON.parse(raw);
       const now = Date.now();
       const reads = Array.isArray(d.reads)
@@ -45,9 +48,9 @@ function loadReadTrace() {
 }
 
 function saveReadTrace(paths) {
-  mkdirSync(dirname(READ_TRACE_FILE), { recursive: true });
+  mkdirSync(dirname(readTracePath()), { recursive: true });
   const now = Date.now();
-  writeFileSync(READ_TRACE_FILE, JSON.stringify({ reads: Object.fromEntries([...paths].map((p) => [p, now])) }), 'utf8');
+  writeFileSync(readTracePath(), JSON.stringify({ reads: Object.fromEntries([...paths].map((p) => [p, now])) }), 'utf8');
 }
 
 // v9.3: absolutize + slash-normalize + lowercase so relative and absolute forms of

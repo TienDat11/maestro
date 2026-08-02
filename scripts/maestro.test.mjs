@@ -1240,6 +1240,8 @@ describe("v9 semantic bash + two-axis review", () => {
     // Edit/Write in a real project was DENIED ("all tools broke"). cwd is now a root.
     const root = join(__dirname, "..");
     const proj = join(root, ".omc", "maestro", "hook-test-proj");
+    const origStateDir = process.env.MAESTRO_STATE_DIR;
+    process.env.MAESTRO_STATE_DIR = freshStateDir(); // isolate the read-trace
     mkdirSync(join(proj, "src"), { recursive: true });
     const file = join(proj, "src", "app.ts");
     writeFileSync(file, "x", "utf8");
@@ -1258,6 +1260,8 @@ describe("v9 semantic bash + two-axis review", () => {
       const outside = evaluateHook({ tool_name: "Edit", cwd: proj, tool_input: { file_path: join(root, "..", "x.ts") } });
       assert.equal(outside.decision, "deny", "Edit outside trust roots must stay denied");
     } finally {
+      if (origStateDir === undefined) delete process.env.MAESTRO_STATE_DIR;
+      else process.env.MAESTRO_STATE_DIR = origStateDir;
       rmSync(proj, { recursive: true, force: true });
     }
   });
@@ -1268,6 +1272,8 @@ describe("v9 semantic bash + two-axis review", () => {
     // read-before-edit guard even though no Read was ever called.
     const root = join(__dirname, "..");
     const proj = join(root, ".omc", "maestro", "hook-test-ptu");
+    const origStateDir = process.env.MAESTRO_STATE_DIR;
+    process.env.MAESTRO_STATE_DIR = freshStateDir(); // isolate the read-trace
     mkdirSync(proj, { recursive: true });
     const file = join(proj, "wrote.ts");
     writeFileSync(file, "x", "utf8"); // pre-existing → would require a Read first
@@ -1281,6 +1287,8 @@ describe("v9 semantic bash + two-axis review", () => {
       const after = evaluateHook({ tool_name: "Edit", cwd: proj, tool_input: { file_path: file } });
       assert.equal(after.decision, "allow", "Edit-after-Write must be allowed (read recorded by PostToolUse)");
     } finally {
+      if (origStateDir === undefined) delete process.env.MAESTRO_STATE_DIR;
+      else process.env.MAESTRO_STATE_DIR = origStateDir;
       rmSync(proj, { recursive: true, force: true });
     }
   });
