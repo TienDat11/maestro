@@ -2743,7 +2743,7 @@ async function knowledgeCmd(args) {
       intent, results, matched: results.length,
       retrieval: ["bm25", ...(process.env.AIBOX_EMBEDDING_KEY || process.env.ANTHROPIC_AUTH_TOKEN ? ["dense"] : []), ...(rk.backend !== "none" ? ["rerank"] : [])],
       rerank: rk.backend !== "none" ? (reranked ? "active" : "skipped") : "off",
-      rerankModel: rk.model,
+      rerankModel: rk.backend === "aibox" ? rk.remoteModel : rk.model,
     });
     return;
   }
