@@ -30,8 +30,11 @@ function readSettings() {
 // A lifecycle entry stores its command at e.hooks[].command, NOT e.command.
 // Matching on the top-level e.command silently fails (undefined), which used to
 // break dedupe on install and removal on uninstall. Match on the nested command.
+// Commands are slash-normalized so a forward-slash write matches a backslash
+// probe (FIX 2026-08-03: install now writes C:/… paths to dodge shell mangling).
 function hasLifecycleCommand(e, path) {
-  return Array.isArray(e?.hooks) && e.hooks.some((h) => h.command === `node ${path}`);
+  const wanted = `node ${slashPath(path)}`;
+  return Array.isArray(e?.hooks) && e.hooks.some((h) => slashPath(h.command || '') === wanted);
 }
 
 function writeSettings(obj) {
