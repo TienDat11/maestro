@@ -2575,6 +2575,43 @@ function rerankLocal(query, candidates) {
   } catch { return null; }
 }
 
+// Remote reranker via aibox /v1/rerank (Cohere-style) — SAME key as embedding.
+async function rerankRemote(query, candidates) {
+  const key = process.env.AIBOX_EMBEDDING_KEY || process.env.ANTHROPIC_AUTH_TOKEN || "";
+  if (!key || !candidates || !candidates.length) return null;
+  const cfg = resolveConfig().reranker;
+  const base = resolveConfig().embedding.baseUrl;
+  try {
+    const res = await fetch(`${base}/rerank`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+      body: JSON.stringify({ model: cfg.remoteModel || "qwen3-rerank", query, documents: candidates }),
+    });
+    if (!res.ok) return null;
+    const j = await res.json();
+    if (!Array.isArray(j?.results)) return null;
+    const scores = new Array(candidates.length).fill(0);
+    for (const r of j.results) {
+      if (Number.isFinite(r.index) && r.index >= 0 && r.index < candidates.length) scores[r.index] = r.relevance_score ?? 0;
+    }
+    return scores;
+  } catch { return null; }
+}
+
+// Unified rerank: aibox first (same key), local-bge fallback. Async.
+async function rerankAll(query, candidates) {
+  const cfg = resolveConfig().reranker;
+  if (cfg.backend === "none" || !candidates || candidates.length < 2) return null;
+  if (cfg.backend === "aibox" || cfg.backend === "auto") {
+    const s = await rerankRemote(query, candidates);
+    if (s) return s;
+  }
+  if (cfg.backend === "local-bge" || cfg.backend === "auto") {
+    return rerankLocal(query, candidates);
+  }
+  return null;
+}
+
 function buildKnowledgeDoc(family, recs) {
   const projects = [...new Set(recs.map((r) => r.projectName).filter(Boolean))];
   const rootCauses = [...new Set(recs.map((r) => r.rootCause).filter(Boolean))];
@@ -2684,14 +2721,13 @@ async function knowledgeCmd(args) {
         }
       } catch { /* dense is a bonus — BM25 still primary */ }
     }
-    // Rerank (SF-3): cross-encoder reordering when a reranker is configured (local-bge / aibox).
-    // ACTIVE by default (maestro-config.mjs reranker.backend = "local-bge"). Reports status.
+    // Rerank (SF-3): cross-encoder reordering — aibox /v1/rerank first, local fallback.
     const rk = resolveConfig().reranker;
     let reranked = false;
     if (rk.backend !== "none" && seen.size > 1) {
       try {
         const ranked = [...seen.values()].sort((a, b) => b.score - a.score).slice(0, 8);
-        const scores = rerankLocal(query, ranked.map((r) => r.doc.text || ""));
+        const scores = await rerankAll(query, ranked.map((r) => r.doc.text || ""));
         if (scores) { reranked = true; ranked.forEach((r, i) => { const cur = seen.get(r.id); if (cur && Number.isFinite(scores[i])) cur.score += scores[i]; }); }
       } catch { /* rerank is a bonus */ }
     }
@@ -2717,10 +2753,10 @@ async function knowledgeCmd(args) {
     const query = f.query || "";
     const candidates = (f.candidates || "").split("|").filter(Boolean);
     if (!query || !candidates.length) { print({ error: "knowledge rerank --query Q --candidates 'a|b|c'" }); process.exitCode = 2; return; }
-    const scores = rerankLocal(query, candidates);
+    const scores = await rerankAll(query, candidates);
     print(scores
-      ? { ok: true, scores, model: resolveConfig().reranker.model, backend: resolveConfig().reranker.backend }
-      : { ok: false, error: "reranker not available — set MAESTRO_RERANKER + install Python + sentence-transformers" });
+      ? { ok: true, scores, model: resolveConfig().reranker.remoteModel || resolveConfig().reranker.model, backend: resolveConfig().reranker.backend }
+      : { ok: false, error: "reranker not available — set MAESTRO_RERANKER (aibox|local-bge) + key/Python" });
     return;
   }
   if (op === "list") { print({ tasks: loadKnowledgeTasks().length, docs: existsSync(KNOWLEDGE_DOCS) ? readdirSync(KNOWLEDGE_DOCS).filter((f) => f.endsWith(".md")).length : 0 }); return; }
@@ -2728,13 +2764,16 @@ async function knowledgeCmd(args) {
     // Show which retrieval components are ACTIVE — so you can verify rerank is on.
     const emb = resolveConfig().embedding;
     const rk = resolveConfig().reranker;
+    const keyOn = !!(process.env.AIBOX_EMBEDDING_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
     const py = findPython();
     const script = join(SCRIPT_DIR, "rerank-local.py");
-    const rerankReady = rk.backend !== "none" && py && existsSync(script);
+    const localReady = py && existsSync(script);
+    const remoteReady = rk.backend !== "none" && keyOn;
+    const rerankActive = rk.backend === "aibox" ? remoteReady : rk.backend === "local-bge" ? localReady : rk.backend === "auto" ? (remoteReady || localReady) : false;
     print({
-      embedding: { model: emb.model, baseUrl: emb.baseUrl, backend: emb.backend, keyConfigured: !!(process.env.AIBOX_EMBEDDING_KEY || process.env.ANTHROPIC_AUTH_TOKEN) },
-      rerank: { backend: rk.backend, model: rk.model, python: py || "(not found)", ready: rerankReady },
-      retrievalPipeline: ["bm25", ...(process.env.AIBOX_EMBEDDING_KEY || process.env.ANTHROPIC_AUTH_TOKEN ? ["dense"] : []), ...(rerankReady ? ["rerank ✓ ACTIVE"] : ["rerank (not ready)"])],
+      embedding: { model: emb.model, baseUrl: emb.baseUrl, backend: emb.backend, keyConfigured: keyOn },
+      rerank: { backend: rk.backend, remoteModel: rk.remoteModel, localModel: rk.model, python: py || "(not found)", active: rerankActive },
+      retrievalPipeline: ["bm25", ...(keyOn ? ["dense"] : []), ...(rerankActive ? ["rerank ✓ ACTIVE"] : ["rerank (not ready)"])],
     });
     return;
   }
@@ -2783,7 +2822,7 @@ function renderStatusBar({ lane, budget }) {
 }
 
 // SF-2 pre-flight: retrieve similar past work (cross-project) for the brief.
-function similarPastWork(task, lane) {
+async function similarPastWork(task, lane) {
   try {
     const tasks = loadKnowledgeTasks();
     if (!tasks.length) return null;
@@ -2792,10 +2831,10 @@ function similarPastWork(task, lane) {
     const index = buildBM25Index(corpus);
     let scored = bm25Score(index, query).filter((r) => r.doc.outcome !== "failed").slice(0, 5);
     if (!scored.length) return null;
-    // Rerank the top-5 by cross-encoder when a reranker is active (SF-3).
+    // Rerank the top-5 by cross-encoder when a reranker is active (aibox first, local fallback).
     if (resolveConfig().reranker.backend !== "none" && scored.length > 1) {
       try {
-        const scores = rerankLocal(query, scored.map((r) => r.doc.text || ""));
+        const scores = await rerankAll(query, scored.map((r) => r.doc.text || ""));
         if (scores) {
           const pairs = scored.map((r, i) => ({ r, s: Number.isFinite(scores[i]) ? scores[i] : 0 }));
           pairs.sort((a, b) => b.s - a.s);
@@ -3450,7 +3489,7 @@ const INTENSITY = {
   ultra: "ULTRA — aggressive minimalism. Delete before adding. If a requirement can be met with zero new abstraction, do that. Name every shortcut with a `// ponytail:` comment (ceiling + upgrade path) so it's tracked, never silently lost.",
 };
 
-function briefCmd(args) {
+async function briefCmd(args) {
   const f = parseFlags(args);
   const lane = (f.lane || "BUILD").toUpperCase();
   const l = LANES[lane] || LANES.BUILD;
@@ -3704,8 +3743,8 @@ function briefCmd(args) {
       const budget = f.budget || (complexity === "simple" ? 15 : complexity === "medium" ? 40 : 90);
       return [``, renderStatusBar({ lane, budget })];
     })(),
-    ...(() => {
-      const spw = similarPastWork(task, lane);
+    ...await (async () => {
+      const spw = await similarPastWork(task, lane);
       return spw ? [``, spw] : [];
     })(),
   ].join("\n");
@@ -6189,7 +6228,7 @@ switch (sub) {
   case "drive": driveCmd(rest); break;
   case "node": nodeCmd(rest); break;
   case "sensors": sensorsCmd(rest); break;
-  case "brief": briefCmd(rest); break;
+  case "brief": await briefCmd(rest); break;
   case "lessons": lessonsCmd(rest); break;
   case "knowledge": await knowledgeCmd(rest); break;
   case "trajectory": trajectoryCmd(rest); break;

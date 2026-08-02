@@ -18,9 +18,11 @@ export const CONFIG = {
     localModel: "Qwen3-Embedding-0.6B",
   },
   reranker: {
-    // "none" (chỉ BM25+dense) | "local-bge" (cần Python) | "aibox" (khi provider có)
-    backend: "local-bge",
-    // ─── ĐỔI MODEL RERANK Ở ĐÂY ───
+    // "aibox" (remote, cùng key embedding — ưu tiên) | "local-bge" (cần Python) | "auto" | "none"
+    backend: "aibox",
+    // ─── ĐỔI MODEL RERANK REMOTE (aibox) Ở ĐÂY ───
+    remoteModel: "qwen3-rerank",
+    // ─── ĐỔI MODEL RERANK LOCAL Ở ĐÂY ───
     model: "bge-reranker-v2-m3",
     // Path snapshot đầy đủ (config.json + model.safetensors) của model local — ổ D
     path: "D:/huggingface_cache/hub/models--BAAI--bge-reranker-v2-m3/snapshots/953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e",
@@ -41,6 +43,7 @@ export function resolveConfig() {
     reranker: {
       backend: process.env.MAESTRO_RERANKER || CONFIG.reranker.backend,
       model: process.env.MAESTRO_RERANK_MODEL || CONFIG.reranker.model,
+      remoteModel: process.env.MAESTRO_RERANK_REMOTE_MODEL || CONFIG.reranker.remoteModel,
       path: CONFIG.reranker.path,
       python: process.env.MAESTRO_RERANK_PYTHON || CONFIG.reranker.python,
     },
