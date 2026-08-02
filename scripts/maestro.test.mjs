@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { evaluate as evaluateHook } from "../hooks/PreToolUse.mjs";
+import { handlePostToolUse } from "../hooks/PostToolUse.mjs";
 import { install, uninstall, status } from "../hooks/install.mjs";
 import { initProject } from "./maestro-init.mjs";
 import { listThinkingFrameworks, thinkingForLane } from "./maestro-thinking.mjs";
@@ -843,6 +844,34 @@ describe("v9 status bar + knowledge reuse", () => {
     assert.ok(!j.results.some((r) => r.taskFamily === "payment-timeout"), "unrelated task should not be retrieved");
   });
 
+  // ---- v9.3: google_search auto-fallback (mandatory when retrieval is stale/empty) ----
+  test("knowledge suggest flags stale/empty and emits google fallback directive", () => {
+    const { stateDir } = runFresh(["knowledge", "list"]);
+    // empty store → stale:true + webQuery + mandatory fallback directive
+    const out = runWith(stateDir, ["knowledge", "suggest", "brand new unknown bug"]);
+    const j = JSON.parse(out.stdout);
+    assert.equal(j.stale, true, "no cross-project match must be flagged stale");
+    assert.equal(j.webQuery, "brand new unknown bug");
+    assert.ok(/MANDATORY fallback/.test(j.fallback), "fallback directive must mention google_search");
+    assert.ok(/ingest-web/.test(j.fallback), "fallback must carry the ingest command");
+  });
+
+  test("knowledge ingest-web writes a fresh web-sourced record", () => {
+    const { stateDir } = runFresh(["knowledge", "list"]);
+    const r = runWith(stateDir, ["knowledge", "ingest-web",
+      "--family", "docker", "--symptoms", "ghost chunks in vector store",
+      "--title", "Compact fixes ghost", "--url", "https://github.com/lancedb/lance/discussions/123",
+      "--solution", "run compaction", "--root-cause", "stale embeddings"]);
+    const j = JSON.parse(r.stdout);
+    assert.equal(j.ok, true, "ingest-web failed");
+    assert.equal(j.source, "web", "record must carry web provenance");
+    // the web record is fresh by construction → suggest now returns stale:false
+    const out = runWith(stateDir, ["knowledge", "suggest", "ghost chunks in vector store"]);
+    const s = JSON.parse(out.stdout);
+    assert.equal(s.stale, false, "ingested web record must make the query fresh");
+    assert.ok(s.results.some((x) => x.id === j.id), "web record must surface in suggest");
+  });
+
   test("knowledge distill writes a doc only at support >= 2", () => {
     const { stateDir } = runFresh(["knowledge", "list"]);
     // 1 record → skip
@@ -1201,6 +1230,55 @@ describe("v9 semantic bash + two-axis review", () => {
     });
     assert.equal(r.status, 0, `root launcher must exit 0 (got ${r.status}: ${r.stderr?.slice(0, 120)})`);
     assert.ok(JSON.parse(r.stdout), "route must emit JSON through the launcher");
+  });
+
+  // ---- v9.3 (bug #3 residual): main session can edit in real projects ----
+  test("FIX v9.3: main session can edit in project cwd even without a model field", () => {
+    // Real PreToolUse input has NO `model` field (docs: session_id, transcript_path,
+    // cwd, permission_mode, hook_event_name, tool_name, tool_input, tool_use_id).
+    // model → 'unknown' → the old non-opus gate only trusted the skill root, so every
+    // Edit/Write in a real project was DENIED ("all tools broke"). cwd is now a root.
+    const root = join(__dirname, "..");
+    const proj = join(root, ".omc", "maestro", "hook-test-proj");
+    mkdirSync(join(proj, "src"), { recursive: true });
+    const file = join(proj, "src", "app.ts");
+    writeFileSync(file, "x", "utf8");
+    try {
+      // no model field → 'unknown' main session; cwd = the project → Edit allowed
+      const d1 = evaluateHook({ tool_name: "Edit", cwd: proj, tool_input: { file_path: file } });
+      assert.equal(d1.decision, "allow", "Edit in project cwd must be allowed for main session");
+      // Write of a NEW file in the project is allowed without a prior Read
+      const d2 = evaluateHook({ tool_name: "Write", cwd: proj, tool_input: { file_path: join(proj, "src", "new.ts"), content: "n" } });
+      assert.equal(d2.decision, "allow", "Write of new file in project cwd must be allowed");
+      // outside both skill root and cwd → still denied
+      const outside = evaluateHook({ tool_name: "Edit", cwd: proj, tool_input: { file_path: join(root, "..", "x.ts") } });
+      assert.equal(outside.decision, "deny", "Edit outside trust roots must stay denied");
+    } finally {
+      rmSync(proj, { recursive: true, force: true });
+    }
+  });
+
+  test("PostToolUse records reads after successful writes (edit-after-write)", () => {
+    // PostToolUse is the context-friendly hand: after a Write/Edit succeeds the model
+    // demonstrably knows the file, so the next Edit is not falsely blocked by the
+    // read-before-edit guard even though no Read was ever called.
+    const root = join(__dirname, "..");
+    const proj = join(root, ".omc", "maestro", "hook-test-ptu");
+    mkdirSync(proj, { recursive: true });
+    const file = join(proj, "wrote.ts");
+    writeFileSync(file, "x", "utf8"); // pre-existing → would require a Read first
+    try {
+      // before: no Read and no Write → Edit is denied
+      const before = evaluateHook({ tool_name: "Edit", cwd: proj, tool_input: { file_path: file } });
+      assert.equal(before.decision, "deny", "unread existing file must start denied");
+      // Write succeeds → PostToolUse records the path as read
+      handlePostToolUse({ tool_name: "Write", cwd: proj, tool_input: { file_path: file, content: "y" } });
+      // now the Edit is allowed without ever calling Read
+      const after = evaluateHook({ tool_name: "Edit", cwd: proj, tool_input: { file_path: file } });
+      assert.equal(after.decision, "allow", "Edit-after-Write must be allowed (read recorded by PostToolUse)");
+    } finally {
+      rmSync(proj, { recursive: true, force: true });
+    }
   });
 
   // ---- v9.2 (bug #2): step-grade auto eval — clear per-step grades for reflection ----

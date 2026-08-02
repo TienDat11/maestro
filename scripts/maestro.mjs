@@ -2658,6 +2658,9 @@ async function knowledgeCmd(args) {
       outcome: f.outcome || "resolved",
       verified: f.verified === "true",
       ts: Date.now(),
+      source: f.source || "flow",       // v9.3: provenance — "flow" (internal) or "web" (google fallback)
+      webUrl: f.url || "",
+      title: f.title || "",
       sourceTrajectory: f.traj || "",
       normalizedSig: normalizeSig(symptoms || rootCause || ""),
     };
@@ -2733,18 +2736,60 @@ async function knowledgeCmd(args) {
     }
     const now = Date.now();
     const LAMBDA = 0.01 / (30 * 864e5); // ~half-life 30d for 0.01
+    const RECENCY_MS = 90 * 864e5;       // v9.3: a 90-day window defines "fresh"
     const results = [...seen.values()]
       .map((r) => ({ ...r, final: r.score * Math.exp(-LAMBDA * Math.max(0, now - (r.doc.ts || now))) }))
       .filter((r) => r.doc.outcome !== "failed")
       .sort((a, b) => b.final - a.final)
       .slice(0, 5)
-      .map((r) => ({ id: r.id, taskFamily: r.doc.taskFamily, intent: r.doc.intent, projectName: r.doc.projectName, projectId: r.doc.projectId, score: +r.final.toFixed(3), rootCause: r.doc.rootCause, solution: r.doc.solutionSummary, planPath: r.doc.planPath }));
+      .map((r) => ({ id: r.id, taskFamily: r.doc.taskFamily, intent: r.doc.intent, projectName: r.doc.projectName, projectId: r.doc.projectId, score: +r.final.toFixed(3), ageDays: Math.round((now - (r.doc.ts || now)) / 864e5), rootCause: r.doc.rootCause, solution: r.doc.solutionSummary, planPath: r.doc.planPath }));
+    // v9.3 — google_search auto-fallback (mandatory when retrieval is stale/empty):
+    // if there is no cross-project match, or every candidate is older than 90 days,
+    // do NOT re-research from scratch. Flag stale + emit the web query + the exact
+    // ingest command so the commander routes DEEP_SEARCH (google_search MCP) and the
+    // fresh finding lands back in the store.
+    const stale = results.length === 0 || results.every((r) => r.ageDays * 864e5 > RECENCY_MS);
     print({
       intent, results, matched: results.length,
+      stale,
+      webQuery: stale ? query : null,
+      fallback: stale
+        ? `No FRESH cross-project match (${results.length} stale/unmatched). MANDATORY fallback: run google_search (mcp__aibox__google_search or WebSearch) for "${query}", then ingest the finding: node maestro.mjs knowledge ingest-web --family ${intent || "task"} --symptoms "${query}" --title <T> --url <U> --solution <sol> [--root-cause <rc>]`
+        : null,
       retrieval: ["bm25", ...(process.env.AIBOX_EMBEDDING_KEY || process.env.ANTHROPIC_AUTH_TOKEN ? ["dense"] : []), ...(rk.backend !== "none" ? ["rerank"] : [])],
       rerank: rk.backend !== "none" ? (reranked ? "active" : "skipped") : "off",
       rerankModel: rk.backend === "aibox" ? rk.remoteModel : rk.model,
     });
+    return;
+  }
+  if (op === "ingest-web") {
+    // v9.3 — write a WEB-SOURCED knowledge record after google_search fallback.
+    const f = parseFlags(rest);
+    const query = f.symptoms || "";
+    if (!query) { print({ error: "knowledge ingest-web --symptoms <problem> --title <T> --url <U> --solution <sol>" }); process.exitCode = 2; return; }
+    const rec = {
+      id: "T-" + createHash("sha256").update(randomUUID()).digest("hex").slice(0, 6),
+      intent: f.intent || "research",
+      taskFamily: f.family || f["task-family"] || intentFromLane(classify(query).lane),
+      params: (f.params || "").split(",").map((s) => s.trim()).filter(Boolean),
+      projectId: computeProjectId(),
+      projectName: basename(CWD),
+      stack: detectStack().map((g) => g.kind),
+      symptoms: query,
+      rootCause: f["root-cause"] || "",
+      solutionSummary: f.solution || "",
+      planPath: "",
+      outcome: f.outcome || "resolved",
+      verified: false,
+      ts: Date.now(),                       // fresh by construction
+      source: "web",                        // provenance: came from google_search fallback
+      webUrl: f.url || "",
+      title: f.title || query,
+      sourceTrajectory: "",
+      normalizedSig: normalizeSig(query),
+    };
+    appendKnowledgeTask(rec);
+    print({ ok: true, id: rec.id, source: "web", taskFamily: rec.taskFamily, title: rec.title, webUrl: rec.webUrl, note: "fresh record — will surface in future knowledge suggest" });
     return;
   }
   if (op === "rerank") {

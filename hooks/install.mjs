@@ -58,6 +58,9 @@ function backupSettings() {
 // The old "tool_name=Read|…" prefix was evaluated as a regex and matched extra tools
 // (e.g. TodoWrite via "Write"); the bare list matches exactly the tools we gate.
 export const MAESTRO_MATCHER = 'Read|Glob|Grep|Bash|Agent|Task|Edit|Write|MultiEdit|NotebookEdit';
+// v9.3: the pre-v9.3 matcher had a "tool_name=" prefix (evaluated as a regex that
+// over-matched). install() must purge it too, or migration leaves a stale duplicate.
+const LEGACY_MAESTRO_MATCHER = 'tool_name=Read|Glob|Grep|Bash|Agent|Task|Edit|Write|MultiEdit|NotebookEdit';
 const PRECOMPACT_PATH = join(SKILL_ROOT, 'hooks', 'PreCompact.mjs');
 const SESSIONSTART_PATH = join(SKILL_ROOT, 'hooks', 'SessionStart.mjs');
 const POSTTOOLUSE_PATH = join(SKILL_ROOT, 'hooks', 'PostToolUse.mjs');
@@ -115,9 +118,9 @@ export function install() {
   const s = readSettings();
   const backupPath = backupSettings();   // G-BACKUP: rollback safety before any settings write
   s.hooks = s.hooks || {};
-  // PreToolUse (existing)
+  // PreToolUse (existing) — purge both the current matcher and the legacy tool_name= form
   s.hooks.PreToolUse = Array.isArray(s.hooks.PreToolUse) ? s.hooks.PreToolUse : [];
-  s.hooks.PreToolUse = s.hooks.PreToolUse.filter((e) => e.matcher !== MAESTRO_MATCHER);
+  s.hooks.PreToolUse = s.hooks.PreToolUse.filter((e) => e.matcher !== MAESTRO_MATCHER && e.matcher !== LEGACY_MAESTRO_MATCHER);
   s.hooks.PreToolUse.push(maestroHookEntry());
   // PostToolUse — record reads after successful writes (edit-after-write) + tool-log
   s.hooks.PostToolUse = Array.isArray(s.hooks.PostToolUse) ? s.hooks.PostToolUse : [];
@@ -141,7 +144,7 @@ export function uninstall() {
   if (s.hooks) {
     if (Array.isArray(s.hooks.PreToolUse)) {
       const b1 = s.hooks.PreToolUse.length;
-      s.hooks.PreToolUse = s.hooks.PreToolUse.filter((e) => e.matcher !== MAESTRO_MATCHER);
+      s.hooks.PreToolUse = s.hooks.PreToolUse.filter((e) => e.matcher !== MAESTRO_MATCHER && e.matcher !== LEGACY_MAESTRO_MATCHER);
       removed += b1 - s.hooks.PreToolUse.length;
     }
     if (Array.isArray(s.hooks.PostToolUse)) {
