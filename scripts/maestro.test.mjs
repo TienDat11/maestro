@@ -1205,7 +1205,7 @@ describe("v9 semantic bash + two-axis review", () => {
 
   // ---- v9.2 (bug #2): step-grade auto eval — clear per-step grades for reflection ----
   test("stepGrade: clean step EXCELLENT, no-evidence penalized, blocked FAIL, retry-no-hint WEAK", () => {
-    const clean = stepGrade({ node: "X", result: "done", attempts: 1, evidence: "tests pass" });
+    const clean = stepGrade({ node: "X", result: "done", attempts: 1, evidence: "all unit tests pass and typecheck clean" });
     assert.equal(clean.score, 5);
     assert.equal(clean.verdict, "EXCELLENT");
     const noEv = stepGrade({ node: "X", result: "done", attempts: 1, evidence: "" });
