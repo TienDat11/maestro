@@ -12,6 +12,7 @@ import { listThinkingFrameworks, thinkingForLane } from "./maestro-thinking.mjs"
 import {
   stepReward, rlStateKey, computeTrajectoryReturns,
   updatePolicyFromTrajectory, policyBestAction, RL_GAMMA, RL_REWARDS,
+  stepGrade, gradeTrajectory,
   normalizeIntent, appendRequirementLedger, validatePlanCoverage, validateTddEvidence, dispatchDecision,
   detectDomains, SKILL_CATALOG,
 } from "./maestro.mjs";
@@ -1200,5 +1201,41 @@ describe("v9 semantic bash + two-axis review", () => {
     });
     assert.equal(r.status, 0, `root launcher must exit 0 (got ${r.status}: ${r.stderr?.slice(0, 120)})`);
     assert.ok(JSON.parse(r.stdout), "route must emit JSON through the launcher");
+  });
+
+  // ---- v9.2 (bug #2): step-grade auto eval — clear per-step grades for reflection ----
+  test("stepGrade: clean step EXCELLENT, no-evidence penalized, blocked FAIL, retry-no-hint WEAK", () => {
+    const clean = stepGrade({ node: "X", result: "done", attempts: 1, evidence: "tests pass" });
+    assert.equal(clean.score, 5);
+    assert.equal(clean.verdict, "EXCELLENT");
+    const noEv = stepGrade({ node: "X", result: "done", attempts: 1, evidence: "" });
+    assert.equal(noEv.score, 4, "clean first try (5) minus no-evidence penalty (1)");
+    const late = stepGrade({ node: "X", result: "done", attempts: 3, evidence: "finally green" });
+    assert.equal(late.verdict, "OK", "3 rounds done = 3 OK");
+    const blocked = stepGrade({ node: "Y", result: "blocked", need: "api key" });
+    assert.equal(blocked.verdict, "FAIL");
+    assert.match(blocked.reasons.join(","), /need: api key/);
+    const retryNoHint = stepGrade({ node: "Z", result: "retry", attempts: 1 });
+    assert.equal(retryNoHint.score, 1.5, "retry (2) minus no-hint (0.5)");
+    assert.equal(retryNoHint.verdict, "WEAK");
+  });
+
+  test("step grades: driven flow surfaces per-step scores, weakest step, and reflection", () => {
+    const { stateDir } = runFresh(["drive", "start", "BUGFIX"]);
+    runWith(stateDir, ["drive", "done", "--evidence", "reproduced: crash on empty input"]);
+    runWith(stateDir, ["drive", "done", "--evidence", "root cause: missing null check"]);
+    runWith(stateDir, ["drive", "done", "--pass", "false", "--evidence", "fix not working"]);
+    runWith(stateDir, ["drive", "done", "--evidence", "fix applied, tests pass"]);
+    const out = JSON.parse(runWith(stateDir, ["step", "grades"]).stdout);
+    assert.equal(out.flow, "BUGFIX");
+    assert.ok(out.summary.count >= 4, `graded steps recorded (got ${out.summary.count})`);
+    assert.ok(out.steps.every((s) => typeof s.score === "number" && s.verdict), "every step graded");
+    assert.ok(out.steps.some((s) => s.result === "retry"), "retry round present in history");
+    assert.ok(out.reflection, "reflection line generated for the commander");
+    assert.ok(out.weakest && out.weakest.verdict, "weakest step identified");
+    // auto-grade persisted into the drive history entry (state.json), not just echoed
+    const st = JSON.parse(readFileSync(join(stateDir, "state.json"), "utf8"));
+    const hist = st.__drive.history;
+    assert.ok(hist.every((h) => h.grade && typeof h.grade.score === "number"), "auto-grade attached to every history entry");
   });
 });

@@ -3096,6 +3096,52 @@ function trajectoryCmd(args) {
   process.exitCode = 2;
 }
 
+// ── v9.2 (bug #2): step-grade CLI — make per-step eval CLEAR and read it from
+// reflection without any manual eval invocation. Grades are AUTO-attached by
+// drive done/block (see gradeStepEntry); this command just surfaces them.
+function stepCmd(args) {
+  const [op, ...rest] = args;
+  // step grade <node> --result done --attempts 1 --evidence "..." — grade ONE ad-hoc step
+  if (op === "grade") {
+    const f = parseFlags(rest);
+    const entry = {
+      node: rest[0] || "?",
+      result: f.result || "done",
+      attempts: Number(f.attempts || 0),
+      evidence: f.evidence || "",
+      nextHint: f.next || "",
+      escalated: f.escalated === "true" || f.escalated === true,
+    };
+    const g = stepGrade(entry);
+    print({ ...g, entry: { node: entry.node, result: entry.result, attempts: entry.attempts } });
+    return;
+  }
+  // step grades [--flow id] — grade the active flow's trajectory for reflection
+  if (op === "grades") {
+    const f = parseFlags(rest);
+    let st = {};
+    try { st = JSON.parse(readFileSync(STATE_FILE, "utf8")); } catch { st = {}; }
+    const d = st.__drive || {};
+    const history = (d.history || []).map((h) => ({ ...h, grade: h.grade || stepGrade(h) }));
+    const r = gradeTrajectory(history);
+    if (!r.count) { print({ flow: d.flow || null, error: "no graded steps yet — run a drive flow first (`maestro drive start <flow>`)", ops: ["grade", "grades"] }); return; }
+    const reflection = r.weakest
+      ? `Reflection: weakest step "${r.weakest.node}" (${r.weakest.verdict}, ${r.weakest.score}/5) — ${(r.weakest.reasons || []).join(", ")}.${r.strongest && r.strongest.node !== r.weakest.node ? ` Strongest: "${r.strongest.node}" (${r.strongest.score}/5).` : ""} Re-run focusing on the weak step before advancing.`
+      : "Reflection: all steps clean.";
+    print({
+      flow: d.flow || null,
+      summary: { count: r.count, avgScore: r.avgScore },
+      weakest: r.weakest ? { node: r.weakest.node, score: r.weakest.score, verdict: r.weakest.verdict, reasons: r.weakest.reasons } : null,
+      strongest: r.strongest ? { node: r.strongest.node, score: r.strongest.score, verdict: r.strongest.verdict } : null,
+      steps: r.steps,
+      reflection,
+    });
+    return;
+  }
+  print({ error: `unknown step op '${op}'`, ops: ["grade", "grades"] });
+  process.exitCode = 2;
+}
+
 // ---------------------------------------------------------------------------
 // HARNESS — real golden fixtures (Task 8 + SF-4 Pass^k / statistical significance).
 // run/trend/baseline/compare. Deterministic: route pipeline only (no LLM spawn).
@@ -4950,6 +4996,10 @@ function driveCmd(args) {
     // future runs of this flow copy the senior moves. Idempotent via d.__rlIngested.
     let rlLearned = null;
     if (d.complete) { rlLearned = ingestDriveTrajectory(d); }
+    // v9.2 (bug #2): AUTO step-grade — grade the step just completed so reflection
+    // can read whether THIS step was good (score/verdict/reasons) without any manual
+    // eval invocation. Persisted with the history entry via saveState below.
+    const stepGradeRec = gradeStepEntry(d);
     saveState(st);
     // P0-1: write Vietnamese completion report on flow completion
     let reportPath = null;
@@ -4957,8 +5007,8 @@ function driveCmd(args) {
       reportPath = writeReport(d, "done", "flow completed normally");
     }
     print(reportPath
-      ? { ...card(d), rlLearned, reportPath }
-      : { ...card(d), rlLearned }
+      ? { ...card(d), rlLearned, stepGradeRec, reportPath }
+      : { ...card(d), rlLearned, stepGradeRec }
     );
     return;
   }
@@ -4968,13 +5018,14 @@ function driveCmd(args) {
     const node = FLOWS[d.flow].nodes[d.cursor];
     if (node) d.nodeStatus[d.cursor] = "blocked";
     d.history.push({ node: node ? node.node : "?", result: "blocked", need: f.need || "", at: new Date().toISOString() });
+    const stepGradeRec = gradeStepEntry(d);
     d.updatedAt = new Date().toISOString();
     saveState(st);
     // Auto-lesson on BLOCKED
     if (node && f.need) {
       autoLesson(node.lane || "ANY", `BLOCKED: ${f.need}`, "worker could not proceed", `BLOCKED on ${node.node}`);
     }
-    print({ ...card(d), blockedOn: f.need || "<unspecified>", advice: "Resolve the named need, then `maestro drive done` to continue, or `maestro drive goto <n>` to jump." });
+    print({ ...card(d), stepGradeRec, blockedOn: f.need || "<unspecified>", advice: "Resolve the named need, then `maestro drive done` to continue, or `maestro drive goto <n>` to jump." });
     return;
   }
 
@@ -5506,6 +5557,58 @@ export function stepReward(h) {
     case "blocked":  return RL_REWARDS.blocked;
     default:         return 0;
   }
+}
+// ── v9.2 (bug #2 / PRM analog): deterministic per-step QUALITY grade ─────────
+// stepReward is a coarse outcome reward; stepGrade is what reflection reads to
+// answer "was THIS step good, and why?". Deterministic (no LLM) — computational
+// layer first, inferential layer later. 0..5, verdict + human-readable reasons.
+export function stepGrade(h) {
+  if (!h) return { score: 0, verdict: "FAIL", reasons: ["no step record"] };
+  const reasons = [];
+  let score = 0;
+  const res = h.result;
+  const a = Number(h.attempts || 0);
+  const hasEvidence = Boolean(h.evidence && String(h.evidence).trim().length > 10);
+  if (res === "done") {
+    if (a <= 1) { score = 5; reasons.push("clean first try"); }
+    else if (a === 2) { score = 4; reasons.push("done on round 2 (1 retry)"); }
+    else { score = 3; reasons.push(`done after ${a} rounds — wasteful`); }
+    if (!hasEvidence) { score -= 1; reasons.push("no evidence recorded"); }
+    if (h.escalated) { score -= 0.5; reasons.push("escalated"); }
+  } else if (res === "retry") {
+    score = 2; reasons.push("round failed — needs rework");
+    if (h.nextHint) reasons.push("has next-attempt hint");
+    else { score -= 0.5; reasons.push("no next hint"); }
+  } else if (res === "escalate") {
+    score = 3; reasons.push("escalated for judgment");
+    if (h.evidence) reasons.push("escalation carried evidence");
+    else score -= 0.5;
+  } else if (res === "blocked") {
+    score = 1; reasons.push("blocked");
+    if (h.need) reasons.push(`need: ${String(h.need).slice(0, 60)}`);
+  } else {
+    score = 0; reasons.push(`unknown result '${res}'`);
+  }
+  score = Math.max(0, Math.min(5, Math.round(score * 10) / 10));
+  const verdict = score >= 4.5 ? "EXCELLENT" : score >= 3.5 ? "GOOD" : score >= 2.5 ? "OK" : score >= 1.5 ? "WEAK" : "FAIL";
+  return { score, verdict, reasons };
+}
+// Grade a whole trajectory → the reflection summary (weakest/strongest step).
+export function gradeTrajectory(history) {
+  const graded = (history || []).map((h, i) => ({ index: i, node: h.node, result: h.result, ...stepGrade(h) }));
+  const n = graded.length;
+  const avg = n ? graded.reduce((s, g) => s + g.score, 0) / n : 0;
+  const weakest = n ? graded.reduce((w, g) => (!w || g.score < w.score ? g : w), null) : null;
+  const strongest = n ? graded.reduce((w, g) => (!w || g.score > w.score ? g : w), null) : null;
+  return { count: n, avgScore: Math.round(avg * 100) / 100, weakest, strongest, steps: graded };
+}
+// Attach the grade to the history entry just pushed and persist it. Returns grade.
+function gradeStepEntry(d) {
+  const entry = d.history[d.history.length - 1];
+  if (!entry) return null;
+  const g = stepGrade(entry);
+  entry.grade = g;
+  return g;
 }
 // State key: abstract, repo-independent. flowType|node.
 export function rlStateKey(flowType, node) {
@@ -6253,6 +6356,7 @@ switch (sub) {
   case "lessons": lessonsCmd(rest); break;
   case "knowledge": await knowledgeCmd(rest); break;
   case "trajectory": trajectoryCmd(rest); break;
+  case "step": stepCmd(rest); break;
   case "plan": planCmd(rest); break;
   case "verify": verifyCmd(rest); break;
   case "git": gitEnsureCmd(rest); break;
