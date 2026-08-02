@@ -98,6 +98,7 @@ node maestro.mjs tiers                  # Show role definitions
 node maestro.mjs lessons add|verify|relevant|curator|compile|list   # v9: auto-gate verify, curator, lesson→constraint
 node maestro.mjs knowledge record|distill|suggest|list|index   # v9: cross-project task/bug reuse
 node maestro.mjs trajectory record|show --flow <id>   # v9: immutable trajectory WAL
+node maestro.mjs step grade|grades [--flow <id>]   # v9.2: AUTO per-step grade (PRM analog) + reflection — chấm điểm từng bước drive, nhìn yếu/khỏe nhất
 node maestro.mjs plan new|review "<file>"          # v9: spec-kit plan gates (constitution + user stories)
 node maestro.mjs verify "<report>"                 # v9: iron-law + red-green process check
 node maestro.mjs git ensure --cwd <repo> --name feat/x   # v9: branch/team-rule discovery
@@ -107,6 +108,8 @@ node maestro.mjs doctor
 ```
 
 > **v9 (ai-agent-book + research 2026):** (1) **Agent Status Bar** — brief luôn kết bằng block `## Agent Status` do CODE render (context distillation: model yếu +40-54pp). (2) **Knowledge Reuse Layer** — `knowledge record` sau mỗi flow thành công, `knowledge suggest` tái dùng task/bug từ MỌI project qua pipeline **BM25 → dense embedding (aibox `text-embedding-v4`) → rerank (aibox `qwen3-rerank`, cùng key; fallback local `bge-reranker-v2-m3`)**. (3) **Lesson → Constraint** — `lessons verify` auto-gate (test thật), `lessons curator` dọn nhiễu, `lessons compile` thành constraint mà PreToolUse hook ENFORCE. (4) **Harness đo LLM-output thật** (`harness eval` chấm artifact) + Pass^k + std-error. (5) **Adversarial review** (`review adversarial/verdict`) + **two-axis review** (`review twoaxis`) + **SF-6 semantic bash danger** (chặn `find -exec rm`, `curl -o /etc`). (6) **Model reality**: mọi tier resolve về `deepseek-v4-flash` — skill thiết kế để haiku-tier điều phối được (context = ceiling, ch1/ch2). Model embedding/rerank đổi 1 chỗ tại `scripts/maestro-config.mjs`.
+
+> **v9.2 (bug-fix pass 2026-08-03):** (1) **AUTO step-grade** — mỗi bước (`drive done`/`block`/retry) được chấm điểm tự động `{score 0-5, verdict EXCELLENT→FAIL, reasons}` (Process-Reward-Model analog, deterministic) và lưu vào history → `step grades` hiện reflection: step yếu nhất/khỏe nhất + lí do, không cần gọi eval thủ công. (2) **Fix hooks/settings** — hook command path dùng forward-slash (chống backslash bị nuốt gây MODULE_NOT_FOUND khi chạy PreCompact qua shell harness); `recordRead` giờ chạy cho MỌI model (trước opus-only → main session không bao giờ Edit được file cũ); Agent/Task cho phép `subagent_type` (API mới — trước bị chặn vì thiếu `model`); root `maestro.mjs` launcher để `node maestro.mjs doctor` chạy từ skill root.
 
 ## Lane definitions
 

@@ -1,10 +1,11 @@
-# Maestro Eval, Memory & Worker Contracts — reference
+# Maestro Learning, Memory & Worker Contracts — reference
 
-The upgrade layer that turns Maestro from a router into a self-tuning harness.
-Backed by current harness-engineering research (Fowler/Böckeler harness coverage;
-Reflexion episodic memory; agent-contract / structured-output anti-hallucination;
-cross-model critic passes). All three live in the same CLI so they share state under
-`.omc/maestro/`.
+> Mirrors the RUNTIME (`scripts/maestro.mjs`). When this doc and the runtime
+> disagree, the runtime wins. Maestro is **experience-based learning**: a Q-table +
+> Thompson-Sampling bandit are the only real-RL pieces; everything else is verbal
+> reflection + structured memory + deterministic gates. Do not call it "RL" loosely.
+
+---
 
 ## 1. Worker contracts (`maestro brief`) — anti-hallucination at dispatch
 
@@ -14,143 +15,171 @@ a vague instruction. `brief` emits a contract with:
 - **Testable acceptance criteria** — the worker knows exactly what "done" is judged against.
 - **Six hard rules** — ground-before-writing, evidence-not-claims, BLOCKED-instead-of-guess,
   run-the-gate, stay-in-scope, no-speculative-extras.
-- **Injected lessons** — relevant past-mistake rules pulled from memory automatically.
+- **Injected lessons** — relevant verified lessons pulled automatically + `## Agent Status`
+  block (code-rendered K/V context state, ends the brief).
 - **Structured return shape** — `{status, filesTouched, commandsRun, gate, summary, need}`.
 
-Opus then applies the **inferential gate**: reject any reply that omits evidence or cites a
-path that doesn't exist, and re-dispatch naming the specific gap. "BLOCKED" is explicitly a
-*valid, encouraged* answer — abstaining beats fabricating.
+## 2. Memory — episodic (`lessons`) + durable (`facts`)
 
-## 2. Memory (`maestro lessons` / `maestro facts`) — two stores, two purposes
-
-Maestro keeps **two distinct memories** under `.omc/maestro/` so the harness never confuses
-"past failure mode" with "durable repo fact".
+Two distinct stores so the harness never confuses "past failure mode" with "durable repo fact".
 
 ### 2a. Lessons — episodic (failures & rules)
 
-A small episodic store of failures so the harness never dies twice in the same spot.
+```
+node maestro.mjs lessons add --lane <L> --trigger "<when>" --rule "<do this>" --why "<incident>"
+node maestro.mjs lessons relevant <LANE>     # top lessons for this lane (+ANY) — auto-injected by brief
+node maestro.mjs lessons verify --id <id> --evidence <test-path|trajectory-id|none>   # AUTO-GATE: evidence must be a runnable test (exit 0) or trajectory
+node maestro.mjs lessons curator             # prune non-prose ids, dedupe, recompute activationRate
+node maestro.mjs lessons compile             # verified lessons → enforced constraints (CONSTRAINTS_FILE)
+node maestro.mjs lessons list | clear
+```
 
-| Op | Use |
-|----|-----|
-| `lessons relevant <LANE>` | pull top lessons for this lane (+ANY) BEFORE dispatch; auto-injected by `brief` |
-| `lessons add --lane L --rule "..." --why "..."` | record a durable lesson after a real failure |
-| `lessons list` / `lessons clear` | inspect / reset |
-
-Bounding (keeps it high-signal, avoids bloat):
-- Duplicate rule (same lane + text) **bumps a hit counter** instead of duplicating.
-- Cap 50; lowest-hit oldest evicted.
+- **`lessons verify`** is the honesty gate: a lesson is only "verified" when its
+  evidence is a test that actually runs and exits 0 (or a trajectory WAL record).
+  Unverified lessons never reach the brief-filter or constraints.
+- **`lessons compile`** turns each verified lesson into a constraint checked by the
+  PreToolUse hook. A lesson starting with "read before X" becomes a `requireReadFirst`
+  constraint (Edit/Write to X is DENIED until Read); a lesson with a forbidden pattern
+  becomes a deny-list regex. Enforcement happens at call time — no stale compile.
+- Bounding: duplicate rule (same lane + text) bumps a hit counter; cap 50; retrieval
+  bumps hits so useful lessons survive eviction.
 - **Write only**: gate tripped, retry ≥2, or avoidable BLOCKED. **Skip**: infra flakes,
-  restatements of existing context, anything with secrets/PII.
-- Retrieval bumps hit counts, so genuinely useful lessons rise and survive eviction.
+  restatements of existing context, secrets/PII.
 
 ### 2b. Facts — semantic (durable repo knowledge)
 
-A separate store for repo truths that should survive across sessions: architecture,
-conventions, invariants, version-pinned APIs. **Distinct from `lessons`** — facts are not
-failures; they're "always true here."
+```
+node maestro.mjs facts add --key "k" --value "v" [--where "path" --stack S]
+node maestro.mjs facts list | get | merge | stale
+```
 
-| Op | Use |
-|----|-----|
-| `facts add --key "k" --value "v" [--where "path" --stack S]` | record a durable repo fact (file/line anchor + optional stack tag) |
-| `facts list` | inspect all facts |
-| `facts relevant <KEY>` | pull facts matching a key before planning (auto-injected) |
-| `facts clear` | reset |
+Repo truths that survive across sessions: architecture, conventions, invariants,
+version-pinned APIs. Distinct from `lessons` — facts are "always true here", not failures.
 
-Facts are read by `brief` / `route` the same way lessons are, so workers dispatch with the
-repo's ground truth already in context — no re-deriving "which test runner is canonical"
-or "what the auth middleware signature is" every session.
+## 3. Trajectory WAL — immutable per-flow log
 
-## 3. Self-eval (`maestro eval`) — harness coverage signals
+```
+node maestro.mjs trajectory record --flow <id> --event <type> [--data x]
+node maestro.mjs trajectory show <flowId>
+```
 
-Append-only telemetry (`eval.jsonl`), one record per lane attempt, aggregated by `eval report`.
+`drive done` appends a `gate` event per accepted node; `record` writes arbitrary
+events. Append-only JSONL under `.omc/maestro/trajectories/`. This is the source for
+`policy ingest`, `knowledge distill`, and `lessons verify` (trajectory-based evidence).
 
-Recorded fields: `lane, outcome (pass|fail|blocked), retries, gate (pass|fail), sig (error signature), tier, note`.
+## 4. Step-Level Eval & Reflection — `step grade|grades` (v9.2)
 
-Report produces, per lane:
-- **failureRate** = (fail+blocked)/runs → high ⇒ gate through PLAN/INTERVIEW first.
-- **avgRetriesToGreen** → high ⇒ first brief under-specified; add criteria + scope.
-- **gateTripRate** → **0 over many runs is an alarm**, not a trophy: either genuine quality
-  or the sensor never actually ran (Böckeler's "sensors never fired" question).
-- **trend** → recent (last 7 days) vs previous 7-day failure rate, so the commander can see
-  drift before it becomes a hard signal.
-- **recurringErrorSignatures** → errors clustered by a **normalized signature** (stripped
-  paths, line numbers, hex addresses; ≥2× becomes a prompt to write a lesson).
-- **selfTuningHints** → the above turned into concrete next actions Opus applies.
+Every step of a `drive` flow is **auto-graded** when it resolves (done / retry /
+block / escalate). Deterministic rubric → `{score 0-5, verdict, reasons}`:
 
-### 3a. `eval stuck --lane L [--window N]` — 3-layer stagnation verdict
+- done ≤1 attempt → 5 EXCELLENT · done 2 attempts → 4 GOOD · done ≥3 → 3 OK
+- retry → 2 WEAK (no next hint −0.5) · escalate → 3 · blocked → 1 FAIL
+- −1 if a done step has no evidence; −0.5 if escalated
 
-When a loop is burning iterations without forward progress, `eval stuck` returns a layered
-verdict (CONTINUE / ESCALATE) instead of letting the harness spin:
-- **layer 1 (runaway):** are we making forward progress at all? same error again?
-- **layer 2 (stuck):** are retries to green above the lane's historic norm?
-- **layer 3 (false progress):** are gates passing but the actual artifact still wrong?
+```
+node maestro.mjs step grades    # avgScore, weakest step + reasons, strongest, reflection line
+node maestro.mjs step grade <node> --result done --attempts 1 --evidence "…"   # ad-hoc single step
+```
 
-Use before deciding "spin one more retry" — the verdict names the layer that fired and
-forces the commander to argue for the next attempt instead of defaulting to it.
+The grade is persisted in the drive history entry and feeds reflection ("weakest step
+FIX (WEAK, 1.5/5) — round failed — needs rework, no next hint"). This is the PRM
+analog: dense per-step feedback instead of only a final outcome.
 
-This is the loop that lets the skill "tự tinh chỉnh": measure → hint → add lesson / tighten
-contract / add gate → next run improves.
+## 5. Learning Policy (NOT generic RL) — Q-table over trajectories
 
-## 4. Commander reliability (PLAN lane)
+```
+node maestro.mjs policy suggest --node <N> [--flow <F>]   # best learned action for a node
+node maestro.mjs policy best --flow <F>                   # the learned golden path node-by-node
+node maestro.mjs policy ingest --flow <F> --history '[...]' # fold a trajectory (drive does this automatically)
+node maestro.mjs policy table | list [--flow <F>]          # Q-table dump
+node maestro.mjs policy reward                            # the RL_REWARDS constants
+node maestro.mjs policy clear
+```
 
-Plans cause downstream hallucination when steps are goals, not verifiable units.
+- **State key** = `FLOW|NODE` (abstract, repo-independent). **Action** = the tier/move.
+- **`stepReward`** maps a step's resolution to an immediate reward
+  (`firstTry 1.0, second 0.5, late 0.2, retry −0.2, escalate −0.8, blocked −1.0`).
+- **`computeTrajectoryReturns`** does a backward pass → discounted returns G_t (γ).
+- **`updatePolicyFromTrajectory`** folds returns into the Q-table as an incremental
+  sample-mean (`Q[state][action] = {q, n}`).
+- **`policy best --flow BUGFIX`** emits the golden path: for each node, the action
+  with the highest Q — "copy this trajectory instead of improvising." Confidence gate:
+  ≥2 visits before it's a real recommendation.
+- This is **real RL (table-based Q-learning)**, the one place the skill honestly uses
+  the term. `drive done`/`abort` auto-ingest so the table learns without manual calls.
+
+## 6. Thompson-Sampling Bandit — model selection (`bandit`)
+
+Each model tier is a bandit arm; `Beta(α, β)` posterior updated per task; next
+selection samples from the posterior (explore) vs argmax (exploit). Real RL (bandit).
+
+## 7. Knowledge Reuse — cross-project task/bug memory (`knowledge`)
+
+```
+node maestro.mjs knowledge record --family <F> --symptoms … --root-cause … --solution …
+node maestro.mjs knowledge suggest "<problem>"    # BM25 → dense → RERANK → top candidates
+node maestro.mjs knowledge distill                # recent trajectories → knowledge docs
+node maestro.mjs knowledge list | index | status | search | rerank
+```
+
+- Records are intent-classified (task family, symptoms, root cause, solution).
+- Retrieval pipeline: **BM25 (Lucene IDF) → dense embedding (aibox `text-embedding-v4`)
+  → rerank (aibox `qwen3-rerank`, fallback local `bge-reranker-v2-m3`)**.
+- This is the cross-project reuse loop: a bug fixed in project A surfaces ranked for
+  the same bug in project B — no re-research from scratch. Models are configured in
+  one place: `scripts/maestro-config.mjs`.
+
+## 8. Commander Reliability (PLAN lane)
+
 - Each task = "produce file Y passing test/criteria Z", never "implement X".
 - Every step needs a falsification test; if none exists, the step is under-determined → re-scope.
-- After Opus plans, a **Sonnet critic** (different model) hunts the 3 cheapest ways the plan
-  yields the wrong artifact — cross-model review beats same-model self-review.
-- Right-size handoffs: one cohesive scoped unit per dispatch.
+- `review twoaxis` emits Standards+smell / Spec as two parallel review briefs; `review
+  adversarial` hands a brief to a reviewer told to BREAK the work; `verdict` ACCEPTs
+  only when 0 findings survive.
+
+## 9. Verify Gate (`verify`) — anti-cheat
+
+`verifyProcessCheck` rejects any report that lacks fresh command output with an exit
+code (iron law) or red-green regression evidence. `verify "<report>"` → ACCEPT/BOUNCE.
 
 ## How it all chains in one dispatch
 
 ```
 route <req>                       # pick lane
-lessons relevant <LANE>           # recall past mistakes
-brief --lane --task --files --accept   # contract (+lessons injected)  -> hand to Sonnet/Haiku
+lessons relevant <LANE>           # recall verified past mistakes
+brief --lane --task --files --accept   # contract (+lessons + Agent Status) -> hand to worker
   worker executes, returns structured evidence
 sensors --run                     # computational gate (deterministic)
-  Opus reads returned context     # inferential gate
-eval record --lane --outcome --gate --sig   # telemetry
-  (on failure) lessons add        # so it never repeats
-eval report                       # periodic self-tuning review
+  commander reads returned context + step grade   # inferential gate
+drive done                        # AUTO: stepGrade recorded, trajectory WAL, policy ingest
+  (on failure) lessons add        # so it never repeats; lessons verify before compile
+step grades                       # reflection: weakest step + why
+knowledge record --family …       # when the fix is reusable cross-project
 ```
 
-Cheap lanes (Sonnet/Haiku) do all execution; Opus only routes, contracts, gates, and
-records. The deterministic CLI carries the state so oversight stays cheap.
+Cheap lanes do all execution; the commander only routes, contracts, gates, records,
+and reads grades. The deterministic CLI carries the state so oversight stays cheap.
 
 ---
 
-## 5. Learning System Taxonomy — Formal behavioral learning vs Behavioral
+## Learning System Taxonomy — Formal RL vs Behavioral
 
-| Technique | Category | GPU? | Implementable in Maestro? |
-|-----------|----------|------|---------------------------|
-| **Thompson Sampling (real RL) MAB (real RL)** | real RL (bandit) | No | ✅ Now |
-| **Q-Learning (real RL) (table-based)** | real RL (value-based) | No | ✅ Needs training data |
-| **GRPO (real RL) / DPO** | real RL (policy gradient) | Yes | ❌ Needs GPU cluster |
-| Reflexion | Behavioral — verbal self-correction | No | ✅ Now |
-| Voyager Skill Library | Behavioral — retrieval + composition | No | ✅ Week 2 |
-| 3-Tier Memory | Cognitive architecture | No | ✅ Week 2 |
-| SEC (real RL) Curriculum | Behavioral — bandit task selection | No | ✅ Week 4 |
-| RLAIF Judge | Behavioral — LLM-as-judge | No | ✅ Week 3 |
-| DSPy Prompt Optimization | Programmatic optimization | No | ✅ Monthly |
-
-### 5a. Thompson Sampling — Multi-Armed Bandit (real RL)
-
-Each model (haiku/sonnet/opus) is a bandit "arm." After each task, update Beta posterior.
-Next selection samples from posterior to choose model. Bayesian update with `Beta(α, β)`.
-
-### 5b. Q-Learning for Agent Routing (real RL)
-
-Q-table maps (state, action) → expected reward. Updated via Bellman equation:
-```
-Q[s][a] = Q[s][a] + α * (reward + γ * max(Q[nextState]) - Q[s][a])
-```
-ε-greedy: 90% exploit (best action), 10% explore (random).
+| Technique | Category | In Maestro? |
+|-----------|----------|-------------|
+| **Q-Learning (table)** | real RL (value-based) | ✅ `policy` — Q-table from trajectories |
+| **Thompson Sampling (bandit)** | real RL (bandit) | ✅ `bandit` — model selection |
+| **GRPO / DPO** | real RL (policy gradient) | ❌ needs GPU cluster |
+| **Reflexion** | Behavioral — verbal self-correction | ✅ `lessons` + `policy best` senior-move hints |
+| **Step-level grade (PRM analog)** | Behavioral — dense per-step feedback | ✅ `step grade|grades` (deterministic rubric) |
+| **Knowledge Reuse** | Behavioral — retrieval + composition | ✅ `knowledge` (BM25→dense→rerank) |
+| **Voyager Skill Library** | Behavioral — retrieval + composition | ⏳ `skills` partial |
+| **SEC Curriculum** | Behavioral — bandit task selection | ✅ `sec` |
+| **RLAIF Judge** | Behavioral — LLM-as-judge | ⏳ `review adversarial` as the human-judge stand-in |
 
 ### Sources
 
 - Reflexion: `arxiv.org/abs/2303.11366` (Noah Shinn, NeurIPS 2023)
-- Voyager: `arxiv.org/abs//2305.16291` (Wang et al., NVIDIA 2023)
-- Generative Agents: `arxiv.org/abs/2304.03442` (Park et al., Stanford 2023)
-- Thompson Sampling: `doi.org/10.1093/biomet/25.3-4.285` (Thompson, 1933)
+- Progress Advantage for LLM Agents (Oh et al., Jun 2026) — per-step reward
 - Q-Learning: `doi.org/10.1007/BF00992698` (Watkins, 1992)
-- DSPy: `arxiv.org/abs/2310.03714` (Khattab et al., Stanford 2023)
+- Thompson Sampling: `doi.org/10.1093/biomet/25.3-4.285` (Thompson, 1933)
+- AgentReuse 2025 / xMemory ICML 2026 — intent classification + BM25 + dense + rerank for reuse
