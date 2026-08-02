@@ -23,6 +23,7 @@ import { hookCmd } from "./maestro-hook.mjs";
 import { initCmd } from "./maestro-init.mjs";
 import { thinkingCmd } from "./maestro-thinking.mjs";
 import { MAESTRO_MATCHER } from "../hooks/install.mjs";  // single source of truth for the hook matcher (doctor must not drift from install)
+import { resolveConfig } from "./maestro-config.mjs";      // ONE place to change embedding/rerank model names
 
 const CWD = process.cwd();
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
@@ -2526,11 +2527,13 @@ function cosine(a, b) {
 }
 
 // Remote embedding via aibox OpenAI-compatible /v1/embeddings (SF-3). Null when unconfigured.
+// Model/base come from maestro-config.mjs (resolveConfig) — ONE place to switch models.
 async function embedRemote(texts) {
   const key = process.env.AIBOX_EMBEDDING_KEY || process.env.ANTHROPIC_AUTH_TOKEN || "";
   if (!key) return null;
-  const base = process.env.MAESTRO_EMBED_BASE_URL || "https://api.ai-box.vn/v1";
-  const model = process.env.MAESTRO_EMBED_MODEL || "text-embedding-v4";
+  const cfg = resolveConfig().embedding;
+  const base = cfg.baseUrl;
+  const model = cfg.model;
   try {
     const res = await fetch(`${base}/embeddings`, {
       method: "POST",
@@ -2540,6 +2543,35 @@ async function embedRemote(texts) {
     if (!res.ok) return null;
     const j = await res.json();
     return Array.isArray(j?.data) ? j.data.map((d) => d.embedding) : null;
+  } catch { return null; }
+}
+
+// Local reranker (SF-3) — CrossEncoder (bge-reranker-v2-m3) qua scripts/rerank-local.py.
+// Returns scores[] aligned to candidates, or null when unavailable (no Python / no model).
+function findPython() {
+  const cfg = resolveConfig().reranker;
+  if (cfg.python) return cfg.python;
+  for (const c of ["python", "python3", "py"]) {
+    const r = spawnSync(c, ["--version"], { encoding: "utf8" });
+    if (r.status === 0) return c;
+  }
+  for (const p of ["C:/Users/ADMIN/miniconda3/python.exe", "C:/Users/ADMIN/miniconda3/Scripts/python.exe"]) {
+    if (existsSync(p)) return p;
+  }
+  return null;
+}
+function rerankLocal(query, candidates) {
+  const cfg = resolveConfig().reranker;
+  if (!candidates || !candidates.length) return null;
+  const py = findPython();
+  const script = join(SCRIPT_DIR, "rerank-local.py");
+  if (!py || !existsSync(script)) return null;
+  const input = JSON.stringify({ query, candidates, model: cfg.model, path: cfg.path });
+  try {
+    const r = spawnSync(py, [script], { input, encoding: "utf8", timeout: 120000 });
+    if (r.status !== 0) return null;
+    const j = JSON.parse(r.stdout);
+    return Array.isArray(j.scores) ? j.scores : null;
   } catch { return null; }
 }
 
@@ -2655,6 +2687,15 @@ async function knowledgeCmd(args) {
         }
       } catch { /* dense is a bonus — BM25 still primary */ }
     }
+    // Rerank (SF-3): cross-encoder reordering when a reranker is configured (local-bge / aibox).
+    const rk = resolveConfig().reranker;
+    if (rk.backend !== "none" && seen.size > 1) {
+      try {
+        const ranked = [...seen.values()].sort((a, b) => b.score - a.score).slice(0, 8);
+        const scores = rerankLocal(query, ranked.map((r) => r.doc.text || ""));
+        if (scores) ranked.forEach((r, i) => { const cur = seen.get(r.id); if (cur && Number.isFinite(scores[i])) cur.score += scores[i]; });
+      } catch { /* rerank is a bonus */ }
+    }
     const now = Date.now();
     const LAMBDA = 0.01 / (30 * 864e5); // ~half-life 30d for 0.01
     const results = [...seen.values()]
@@ -2664,6 +2705,18 @@ async function knowledgeCmd(args) {
       .slice(0, 5)
       .map((r) => ({ id: r.id, taskFamily: r.doc.taskFamily, intent: r.doc.intent, projectName: r.doc.projectName, projectId: r.doc.projectId, score: +r.final.toFixed(3), rootCause: r.doc.rootCause, solution: r.doc.solutionSummary, planPath: r.doc.planPath }));
     print({ intent, results, matched: results.length });
+    return;
+  }
+  if (op === "rerank") {
+    // Standalone rerank test: knowledge rerank --query Q --candidates 'a|b|c'
+    const f = parseFlags(rest);
+    const query = f.query || "";
+    const candidates = (f.candidates || "").split("|").filter(Boolean);
+    if (!query || !candidates.length) { print({ error: "knowledge rerank --query Q --candidates 'a|b|c'" }); process.exitCode = 2; return; }
+    const scores = rerankLocal(query, candidates);
+    print(scores
+      ? { ok: true, scores, model: resolveConfig().reranker.model, backend: resolveConfig().reranker.backend }
+      : { ok: false, error: "reranker not available — set MAESTRO_RERANKER + install Python + sentence-transformers" });
     return;
   }
   if (op === "list") { print({ tasks: loadKnowledgeTasks().length, docs: existsSync(KNOWLEDGE_DOCS) ? readdirSync(KNOWLEDGE_DOCS).filter((f) => f.endsWith(".md")).length : 0 }); return; }
