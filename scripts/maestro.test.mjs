@@ -5,7 +5,7 @@ import { mkdtempSync, existsSync, readFileSync, writeFileSync, mkdirSync, rmSync
 import { tmpdir } from "node:os";
 import { join, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
-import { evaluate as evaluateHook } from "../hooks/PreToolUse.mjs";
+import { evaluate as evaluateHook, toHookOutput } from "../hooks/PreToolUse.mjs";
 import { handlePostToolUse } from "../hooks/PostToolUse.mjs";
 import { install, uninstall, status } from "../hooks/install.mjs";
 import { initProject } from "./maestro-init.mjs";
@@ -1230,6 +1230,28 @@ describe("v9 semantic bash + two-axis review", () => {
     });
     assert.equal(r.status, 0, `root launcher must exit 0 (got ${r.status}: ${r.stderr?.slice(0, 120)})`);
     assert.ok(JSON.parse(r.stdout), "route must emit JSON through the launcher");
+  });
+
+  // ---- v9.3 (bug: PreToolUse JSON output failed validation) ----
+  test("FIX v9.3: PreToolUse emits modern hookSpecificOutput schema (no top-level decision)", () => {
+    // The deprecated top-level {decision, reason} fails Claude Code's PreToolUse
+    // schema validation → "Hook JSON output validation failed — (root): Invalid input"
+    // on every tool call. deny must be wrapped in hookSpecificOutput.permissionDecision;
+    // allow stays silent ({}) so the normal permission flow applies (no auto-approve
+    // bypass — emitting permissionDecision:"allow" would skip the user's own rules).
+    const deny = toHookOutput({ decision: "deny", reason: "blocked" });
+    assert.equal(deny.hookSpecificOutput.hookEventName, "PreToolUse", "hookEventName required");
+    assert.equal(deny.hookSpecificOutput.permissionDecision, "deny");
+    assert.equal(deny.hookSpecificOutput.permissionDecisionReason, "blocked");
+    assert.ok(!("decision" in deny), "top-level decision must NOT be present (would fail validation)");
+    // allow → silent {} → normal permission flow
+    assert.deepEqual(toHookOutput({ decision: "allow", reason: "ok" }), {});
+    // end-to-end: dangerous Bash → evaluate deny → toHookOutput wraps it
+    const r = evaluateHook({ tool_name: "Bash", cwd: "C:/x", tool_input: { command: "sudo dd if=/dev/zero of=/dev/sda" } });
+    assert.equal(r.decision, "deny");
+    const out = toHookOutput(r);
+    assert.equal(out.hookSpecificOutput?.permissionDecision, "deny");
+    assert.ok(out.hookSpecificOutput?.permissionDecisionReason.length > 0, "deny must carry a reason");
   });
 
   // ---- v9.3 (bug #3 residual): main session can edit in real projects ----

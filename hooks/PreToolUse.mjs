@@ -355,11 +355,35 @@ function evaluate(call) {
   }
 }
 
+// v9.3 FIX (2026-08-03): PreToolUse JSON output must use hookSpecificOutput.
+// The deprecated top-level {decision, reason} fails Claude Code's schema validation
+// → "Hook JSON output validation failed — (root): Invalid input" on EVERY tool call.
+//
+//   deny  → hookSpecificOutput.permissionDecision="deny" (blocks the tool)
+//   allow → return {} — "staying silent doesn't approve it": the tool proceeds
+//           through the NORMAL permission flow. Emitting permissionDecision="allow"
+//           would auto-approve and silently bypass the user's own permission rules
+//           (a permission hole — see lean-ctx#1264).
+function toHookOutput(r) {
+  if (!r) return {};
+  if (r.decision === 'deny') {
+    return {
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'deny',
+        permissionDecisionReason: String(r.reason || 'blocked by maestro PreToolUse gate'),
+      },
+    };
+  }
+  // allow / passthrough / no decision → stay silent; normal permission flow applies.
+  return {};
+}
+
 // Export for unit tests. Side-effect stdin wiring MUST stay behind a main-module
 // guard — importing this file from maestro.test.mjs would otherwise leave an open
 // stdin 'data'/'end' listener and prevent node --test from exiting cleanly.
-export { evaluate };
-export const __test__ = { evaluate };
+export { evaluate, toHookOutput };
+export const __test__ = { evaluate, toHookOutput };
 
 function isMainModule() {
   try {
@@ -387,7 +411,7 @@ if (isMainModule()) {
       call = JSON.parse(process.argv[3] || '{}');
     }
     const r = evaluate(call);
-    process.stdout.write(JSON.stringify(r) + '\n');
+    process.stdout.write(JSON.stringify(toHookOutput(r)) + '\n');
     process.exit(0);
   });
 }
