@@ -22,10 +22,10 @@ export const CONFIG = {
     backend: "local-bge",
     // ─── ĐỔI MODEL RERANK Ở ĐÂY ───
     model: "bge-reranker-v2-m3",
-    // Path cache local của model (ổ D của admin) — nếu model đổi, sửa cả path này
-    path: "D:/hf_cache/hub/models--BAAI--bge-reranker-v2-m3",
-    // Python executable — để trống = tự dò (python/python3/py/miniconda)
-    python: "",
+    // Path snapshot đầy đủ (config.json + model.safetensors) của model local — ổ D
+    path: "D:/huggingface_cache/hub/models--BAAI--bge-reranker-v2-m3/snapshots/953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e",
+    // Python executable — đã xác minh /d/miniconda3/python.exe có sentence-transformers
+    python: "D:/miniconda3/python.exe",
   },
 };
 
