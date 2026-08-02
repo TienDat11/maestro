@@ -1014,3 +1014,42 @@ describe("v9 plan/verify/git nodes", () => {
     } finally { rmSync(repo, { recursive: true, force: true }); }
   });
 });
+
+// ---- v9 Batch 4: loop hardening + SessionStart + forced-eval (Task 11/22/23) ----
+describe("v9 loop + SessionStart + forced-eval", () => {
+  test("loop stall escalates on two identical feedback hashes", () => {
+    const { stateDir } = runFresh(["loop", "stall"]);
+    const out = JSON.parse(runWith(stateDir, ["loop", "stall", "--prev", "E001", "--cur", "E001"]).stdout);
+    assert.equal(out.escalate, true);
+    assert.equal(out.rung, 2);
+    const ok = JSON.parse(runWith(stateDir, ["loop", "stall", "--prev", "E001", "--cur", "E002"]).stdout);
+    assert.equal(ok.escalate, false);
+  });
+
+  test("loop land writes a handoff note without crashing", () => {
+    const { stateDir } = runFresh(["loop", "land"]);
+    runWith(stateDir, ["drive", "start", "BUGFIX"]);
+    const out = JSON.parse(runWith(stateDir, ["loop", "land"]).stdout);
+    assert.equal(out.landed, true);
+    assert.ok(existsSync(out.handoff), "handoff file must exist");
+  });
+
+  test("brief for a UI task forces the design-skill activation sequence", () => {
+    const { stdout, code } = runFresh(["brief", "--lane", "IMPLEMENT", "--task", "build a landing page", "--domain", "ui"]);
+    assert.equal(code, 0);
+    assert.ok(/EVALUATE.*ACTIVATE.*IMPLEMENT/s.test(stdout), "forced-eval sequence missing");
+    assert.ok(stdout.includes("design-taste-frontend"), "required design skill must be named");
+  });
+
+  test("SessionStart injects verified lessons on startup (E20)", () => {
+    const { stateDir } = runFresh(["help"]);
+    const lessonsPath = join(stateDir, "lessons.json");
+    writeFileSync(lessonsPath, JSON.stringify([{ id: "L001", rule: "read before write", verified: true }, { id: "L002", rule: "unverified rule", verified: false }]), "utf8");
+    const r = spawnSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), "..", "hooks", "SessionStart.mjs")], {
+      input: JSON.stringify({ source: "startup" }), encoding: "utf8", env: { ...process.env, MAESTRO_STATE_DIR: stateDir },
+    });
+    const j = JSON.parse(r.stdout);
+    assert.ok(j.additionalContext && j.additionalContext.includes("L001"), "verified lesson must be injected at startup");
+    assert.ok(!j.additionalContext.includes("L002"), "unverified lesson must NOT be injected");
+  });
+});
