@@ -4905,6 +4905,7 @@ function driveCmd(args) {
           return;
         }
         d.history.push({ node: node.node, result: "retry", attempts: d.attempts[d.cursor], maxRounds, action: f.action || node.tier, evidence: (f.evidence || "").slice(0, 2000), nextHint: f.next || "", at: new Date().toISOString() });
+        const retryGradeRec = gradeStepEntry(d);  // v9.2 (bug #2): grade the failed round too
         // P1-3: circuit breaker check — if same signature repeats or no progress
         const breaker = checkCircuitBreaker(d, node.node);
         if (breaker) {
