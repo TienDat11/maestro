@@ -2981,7 +2981,7 @@ function trajectoryCmd(args) {
 // run/trend/baseline/compare. Deterministic: route pipeline only (no LLM spawn).
 // ---------------------------------------------------------------------------
 function harnessRun(filter) {
-  const dirs = existsSync(GOLDEN_DIR) ? readdirSync(GOLDEN_DIR).filter((d) => !filter || d.includes(filter)) : [];
+  const dirs = existsSync(GOLDEN_DIR) ? readdirSync(GOLDEN_DIR).filter((d) => !filter || d.includes(filter)).filter((d) => !existsSync(join(GOLDEN_DIR, d, ".eval"))) : [];
   const results = [];
   for (const d of dirs) {
     const gDir = join(GOLDEN_DIR, d);
