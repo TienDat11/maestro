@@ -18,6 +18,61 @@ function resolveStateRoot() {
 }
 const STATE_DIR = resolveStateRoot();
 
+// v9.3 — inline mirror of scripts/maestro.mjs stepGrade (keep in sync) so the compact
+// snapshot can carry a step-quality summary without spawning the runtime.
+function stepGrade(h) {
+  const res = h.result;
+  let score = 0, reasons = [];
+  const hasEvidence = String(h.evidence || '').length > 10;
+  if (res === 'done') {
+    const a = Number(h.attempts ?? (h.grade ? undefined : 0)) || 0;
+    if (a <= 1) { score = 5; reasons.push('clean first-try'); }
+    else if (a === 2) { score = 4; reasons.push('done on round 2 (1 retry)'); }
+    else { score = 3; reasons.push(`done after ${a} rounds — wasteful`); }
+    if (!hasEvidence) { score -= 1; reasons.push('no evidence recorded'); }
+    if (h.escalated) { score -= 0.5; reasons.push('escalated'); }
+  } else if (res === 'retry') {
+    score = 2; reasons.push('round failed — needs rework');
+    if (h.nextHint) reasons.push('has next-attempt hint'); else { score -= 0.5; reasons.push('no next hint'); }
+  } else if (res === 'escalate') {
+    score = 3; reasons.push('escalated for judgment');
+    if (h.evidence) reasons.push('escalation carried evidence'); else score -= 0.5;
+  } else if (res === 'blocked') {
+    score = 1; reasons.push('blocked');
+    if (h.need) reasons.push(`need: ${String(h.need).slice(0, 60)}`);
+  } else { score = 0; reasons.push(`unknown result '${res}'`); }
+  score = Math.max(0, Math.min(5, Math.round(score * 10) / 10));
+  const verdict = score >= 4.5 ? 'EXCELLENT' : score >= 3.5 ? 'GOOD' : score >= 2.5 ? 'OK' : score >= 1.5 ? 'WEAK' : 'FAIL';
+  return { score, verdict, reasons };
+}
+function computeStepSummary(history) {
+  const graded = (history || []).map((h) => ({ node: h.node, result: h.result, ...stepGrade(h) }));
+  if (!graded.length) return null;
+  const n = graded.length;
+  const avg = graded.reduce((s, g) => s + g.score, 0) / n;
+  const weakest = graded.reduce((w, g) => (g.score < w.score ? g : w), graded[0]);
+  return { count: n, avgScore: Math.round(avg * 100) / 100, weakest: { node: weakest.node, score: weakest.score, verdict: weakest.verdict, reasons: weakest.reasons } };
+}
+
+// Prune read-trace entries older than the TTL so the resumed session doesn't
+// re-inject stale "read" state that masks genuinely-new files.
+const READ_TRACE_TTL_MS = 24 * 60 * 60 * 1000;
+function pruneReadTrace() {
+  try {
+    const traceFile = join(STATE_DIR, 'read-trace.json');
+    if (!existsSync(traceFile)) return 0;
+    const raw = JSON.parse(readFileSync(traceFile, 'utf8'));
+    const reads = raw.reads || {};
+    const now = Date.now();
+    const fresh = Object.entries(reads).filter(([, at]) => Number.isFinite(at) && now - at <= READ_TRACE_TTL_MS);
+    if (fresh.length !== Object.keys(reads).length) {
+      writeFileSync(traceFile, JSON.stringify({ reads: Object.fromEntries(fresh) }), 'utf8');
+      return Object.keys(reads).length - fresh.length;
+    }
+    return 0;
+  } catch { return 0; }
+}
+
 function snapshot() {
   const snap = { at: new Date().toISOString(), source: 'PreCompact.mjs' };
   // state.json — the drive checkpoint (active flow, cursor, opusSpent, nodeStatus)
@@ -54,6 +109,11 @@ function snapshot() {
   const d = snap.state?.__drive;
   snap.activeFlow = d?.flow || snap.state?.activeLane || null;
   snap.cursor = d?.cursor ?? null;
+  // v9.3: step-quality summary + trajectory tail so the resumed session knows the
+  // weakest step and can re-run focusing on it before advancing.
+  snap.stepSummary = computeStepSummary(d?.history || []);
+  snap.trajectoryTail = (d?.history || []).slice(-5).map((h) => ({ node: h.node, result: h.result }));
+  snap.readTracePruned = pruneReadTrace();
   return snap;
 }
 
@@ -61,8 +121,6 @@ let buf = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (c) => (buf += c));
 process.stdin.on('end', () => {
-  let call = {};
-  try { call = JSON.parse(buf || '{}'); } catch { call = {}; }
   try {
     mkdirSync(STATE_DIR, { recursive: true });
     const snap = snapshot();

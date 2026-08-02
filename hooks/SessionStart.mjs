@@ -54,6 +54,12 @@ process.stdin.on('end', () => {
       const done = d.nodeStatus.filter((s) => s === 'done').length;
       lines.push(`Progress: ${done}/${d.nodeStatus.length} nodes done. Run \`maestro drive status\` for the run-card.`);
     }
+    // v9.3: step-quality reflection — name the weakest step so the resumed session
+    // knows exactly what to re-run before advancing (PRM analog, surfaces step grades).
+    if (snap.stepSummary && snap.stepSummary.weakest && snap.stepSummary.avgScore != null) {
+      const w = snap.stepSummary.weakest;
+      lines.push(`Step quality: avg ${snap.stepSummary.avgScore}/5 — weakest step "${w.node}" (${w.verdict}, ${w.score}/5): ${(w.reasons || []).join(', ')}. Re-run focusing on it.`);
+    }
   }
   const ctx = lines.length
     ? `MAESTRO CONTEXT — ${lines.join(' ')}`

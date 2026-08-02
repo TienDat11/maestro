@@ -54,9 +54,15 @@ function backupSettings() {
 
 // The single source of truth for the PreToolUse matcher — doctor reads this too,
 // so it cannot drift from what install actually writes.
-export const MAESTRO_MATCHER = 'tool_name=Read|Glob|Grep|Bash|Agent|Task|Edit|Write|MultiEdit|NotebookEdit';
+// v9.3: clean exact-string form (docs: letters/digits/_/-/space/,/| = exact list).
+// The old "tool_name=Read|…" prefix was evaluated as a regex and matched extra tools
+// (e.g. TodoWrite via "Write"); the bare list matches exactly the tools we gate.
+export const MAESTRO_MATCHER = 'Read|Glob|Grep|Bash|Agent|Task|Edit|Write|MultiEdit|NotebookEdit';
 const PRECOMPACT_PATH = join(SKILL_ROOT, 'hooks', 'PreCompact.mjs');
 const SESSIONSTART_PATH = join(SKILL_ROOT, 'hooks', 'SessionStart.mjs');
+const POSTTOOLUSE_PATH = join(SKILL_ROOT, 'hooks', 'PostToolUse.mjs');
+// PostToolUse is a no-op gate (never blocks) — it only records reads + tool-log.
+const POSTTOOLUSE_MATCHER = 'Bash|Read|Write|Edit|MultiEdit|NotebookEdit';
 
 // FIX (2026-08-03): write hook command paths with FORWARD slashes. The harness
 // shell layer on Windows was observed stripping backslashes out of a hook command
@@ -92,6 +98,19 @@ function lifecycleHookEntry(hookPath) {
   };
 }
 
+function toolHookEntry(matcher, hookPath, timeout) {
+  return {
+    matcher,
+    hooks: [
+      {
+        type: 'command',
+        command: `node ${slashPath(hookPath)}`,
+        timeout: timeout ?? 5,
+      },
+    ],
+  };
+}
+
 export function install() {
   const s = readSettings();
   const backupPath = backupSettings();   // G-BACKUP: rollback safety before any settings write
@@ -100,6 +119,10 @@ export function install() {
   s.hooks.PreToolUse = Array.isArray(s.hooks.PreToolUse) ? s.hooks.PreToolUse : [];
   s.hooks.PreToolUse = s.hooks.PreToolUse.filter((e) => e.matcher !== MAESTRO_MATCHER);
   s.hooks.PreToolUse.push(maestroHookEntry());
+  // PostToolUse — record reads after successful writes (edit-after-write) + tool-log
+  s.hooks.PostToolUse = Array.isArray(s.hooks.PostToolUse) ? s.hooks.PostToolUse : [];
+  s.hooks.PostToolUse = s.hooks.PostToolUse.filter((e) => e.matcher !== POSTTOOLUSE_MATCHER);
+  s.hooks.PostToolUse.push(toolHookEntry(POSTTOOLUSE_MATCHER, POSTTOOLUSE_PATH, 5));
   // PreCompact — flush maestro state before compaction
   s.hooks.PreCompact = Array.isArray(s.hooks.PreCompact) ? s.hooks.PreCompact : [];
   s.hooks.PreCompact = s.hooks.PreCompact.filter((e) => !hasLifecycleCommand(e, PRECOMPACT_PATH));
@@ -109,7 +132,7 @@ export function install() {
   s.hooks.SessionStart = s.hooks.SessionStart.filter((e) => !hasLifecycleCommand(e, SESSIONSTART_PATH));
   s.hooks.SessionStart.push(lifecycleHookEntry(SESSIONSTART_PATH));
   writeSettings(s);
-  return { installed: true, preToolUse: HOOK_PATH, preCompact: PRECOMPACT_PATH, sessionStart: SESSIONSTART_PATH, backupPath };
+  return { installed: true, preToolUse: HOOK_PATH, postToolUse: POSTTOOLUSE_PATH, preCompact: PRECOMPACT_PATH, sessionStart: SESSIONSTART_PATH, backupPath };
 }
 
 export function uninstall() {
@@ -120,6 +143,11 @@ export function uninstall() {
       const b1 = s.hooks.PreToolUse.length;
       s.hooks.PreToolUse = s.hooks.PreToolUse.filter((e) => e.matcher !== MAESTRO_MATCHER);
       removed += b1 - s.hooks.PreToolUse.length;
+    }
+    if (Array.isArray(s.hooks.PostToolUse)) {
+      const b4 = s.hooks.PostToolUse.length;
+      s.hooks.PostToolUse = s.hooks.PostToolUse.filter((e) => e.matcher !== POSTTOOLUSE_MATCHER);
+      removed += b4 - s.hooks.PostToolUse.length;
     }
     if (Array.isArray(s.hooks.PreCompact)) {
       const b2 = s.hooks.PreCompact.length;
@@ -139,12 +167,14 @@ export function uninstall() {
 export function status() {
   const s = readSettings();
   const preToolUse = (s.hooks && Array.isArray(s.hooks.PreToolUse)) ? s.hooks.PreToolUse.find((e) => e.matcher === MAESTRO_MATCHER) : null;
+  const postToolUse = (s.hooks && Array.isArray(s.hooks.PostToolUse)) ? s.hooks.PostToolUse.find((e) => e.matcher === POSTTOOLUSE_MATCHER) : null;
   const preCompact = (s.hooks && Array.isArray(s.hooks.PreCompact)) ? s.hooks.PreCompact.find((e) => hasLifecycleCommand(e, PRECOMPACT_PATH)) : null;
   const sessionStart = (s.hooks && Array.isArray(s.hooks.SessionStart)) ? s.hooks.SessionStart.find((e) => hasLifecycleCommand(e, SESSIONSTART_PATH)) : null;
   return {
     preToolUse: Boolean(preToolUse),
+    postToolUse: Boolean(postToolUse),
     preCompact: Boolean(preCompact),
     sessionStart: Boolean(sessionStart),
-    version: 'v4.3.1',
+    version: 'v9.3.0',
   };
 }
