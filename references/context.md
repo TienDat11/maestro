@@ -74,6 +74,15 @@ top lessons, **step-quality summary** (avgScore + weakest step from the drive hi
 the PRM analog), trajectory tail, and prunes the stale read-trace. Never blocks
 compaction (exit 0, decision approve; on failure still approves).
 
+**v9.4 — smart compact preserves in-flight + pending work:** `drive start` persists
+the node NAMES on `__drive.nodes`, so PreCompact adds **`nextAction`** (the first
+undone node). After the wipe, SessionStart injects `Next action: node "FIX" (3/5 done)`
+plus the weakest-step reflection — the resumed session knows exactly what to dispatch
+next, so compaction never loses "việc đang làm / việc chưa làm" and never causes
+context-noise hallucination. Settings cap the context at **200k**
+(`CLAUDE_CODE_MAX_CONTEXT_TOKENS=200000`) with `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=75`
+(compact fires at ~150k, well before the 200k wall — never a context-limit error).
+
 ## SessionStart — resume re-onboarding (v9.3)
 
 On `compact` resume injects `additionalContext`: verified constraints in effect,

@@ -82,6 +82,7 @@ node maestro.mjs spawn --lane <L>        # derive Agent(model:...) directive for
 node maestro.mjs spawn-hint --lane <L>   # print the literal Agent() JSON to copy-paste
 node maestro.mjs spawn-contract          # JSON dump of the lane->model contract
 node maestro.mjs spawns                  # audit the last 20 __spawns entries
+node maestro.mjs workflow new|list [--task T] [--mode pipeline|fanout|adversarial] [--items 'a|b|c']   # v9.4: sinh Workflow script (Claude Code Workflow tool) — main agent nhỏ fan-out discovery→impl→adversarial verify
 node maestro.mjs plan new "<prompt>"     # Tạo ARCHITECT PLAN (commander inline)
 node maestro.mjs plan review "<file>"    # Sonnet review plan
 node maestro.mjs implement "<plan>"      # Haiku implements
@@ -113,6 +114,8 @@ node maestro.mjs doctor
 
 > **v9.3 (hook + google-fallback pass 2026-08-03):** (1) **Fix "tất cả tools bị lỗi"** — root cause: hook input PreToolUse KHÔNG có field `model` (docs chỉ có `session_id, transcript_path, cwd, permission_mode, tool_name, tool_input, tool_use_id`) nên main session về `'unknown'`, nhánh non-opus chỉ trust skill root → Edit/Write ở MỌI project thật bị deny. Giờ **main session (`'unknown'`) KHÔNG bị path containment** (chỉ read-before-edit + safety gates) — Claude Code's permission system lo path; **containment** (`[skill root + cwd]`) + lane-block (haiku/sonnet) **chỉ áp cho lane model thật** vì hook input không phân biệt được main vs subagent. read-before-edit bỏ qua khi `permission_mode` là `bypassPermissions`/`dontAsk`. (2) **PostToolUse hook MỚI** (ai-agent-book: tay chân tốt → đầu làm được nhiều) — sau Write/Edit thành công tự record là "đã Read" (edit-after-write không cần Read lại), ghi tool-log `.omc/maestro/tool-log.jsonl`; không bao giờ block. (3) **PreCompact/SessionStart** — snapshot giờ kèm **step-quality summary** (avg + step yếu nhất) + trajectory tail, prune read-trace cũ; sau resume SessionStart inject reflection "re-run focusing on the weak step". (4) **google_search auto-fallback** — `knowledge suggest` trả `stale:true` + `webQuery` + directive khi rỗng hoặc mọi candidate >90 ngày; bắt buộc chạy google_search MCP (mcp__aibox__google_search/WebSearch) rồi `knowledge ingest-web` ghi record fresh (`source:"web"`) → lần suggest sau hết stale. (5) install/matcher: clean exact-list matcher (bỏ prefix `tool_name=` gây regex over-match), purge legacy khi migrate. (6) **Fix PreToolUse JSON output schema** — top-level `{decision,reason}` là deprecated → Claude Code reject `"Hook JSON output validation failed — (root): Invalid input"` trên mọi tool call. Giờ **deny** wrap trong `hookSpecificOutput.permissionDecision="deny"` + `permissionDecisionReason`; **allow** trả `{}` im lặng (docs: "staying silent doesn't approve it" → normal permission flow, tránh auto-approve bypass quyền user).
 
+> **v9.4 (subagent + workflow + smart-compact pass 2026-08-03):** (1) **Spawn-hint hiện đại** — `spawn-hint --lane L` emit Agent API mới với `subagent_type` tối ưu cho từng lane (ai-agent-book: tay chân tốt → đầu làm được nhiều): read-only lanes → `Explore`/`Plan` (an toàn + rẻ), code lanes → `general-purpose`, review/plan → `supervisor`/`planner`; prompt kèm **plan adherence** spec-kit/mattpocock (FOLLOW THE PLAN EXACTLY, block-not-guess, surface confusion). (2) **`workflow new`** — sinh Claude Code Dynamic-Workflow script (Workflow tool /workflows) cho main agent nhỏ fan-out `pipeline`/`fanout`/`adversarial` qua discovery(Explore/haiku) → impl(general-purpose/haiku) → verify(supervisor/sonnet); deterministic (no Date.now/Math.random). (3) **Thêm lane IMPLEMENT** — SKILL.md ghi IMPLEMENT nhưng runtime LANES thiếu → `spawn-hint --lane IMPLEMENT` fail; giờ có (handoffTo CODE_REVIEW). (4) **Smart auto-compact 200k** — settings.json: `CLAUDE_CODE_MAX_CONTEXT_TOKENS=200000` (không drift lên 1M), `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=75` (compact ở ~150k trước tường 200k); `drive start` giờ persist `nodes` (tên node) vào state, PreCompact snapshot thêm **`nextAction`** (node chưa làm), SessionStart inject "Next action: node X" — **việc đang làm + việc chưa làm sống sót qua compact**, tránh mất ngữ cảnh → hết hallucination do context nhiễu.
+
 ## Lane definitions
 
 | Lane | Executor | What it does | Returns to Sonnet commander | Spawn directive |
@@ -138,11 +141,12 @@ node maestro.mjs doctor
 > (glm-5.2) and burns the commander budget. Use `node maestro.mjs spawn --lane <LANE>`
 > to derive. Full contract: `references/spawn-contract.md`.
 
-Spawn examples:
+Spawn examples (modern Agent API — derive via `node maestro.mjs spawn-hint --lane <L>`):
 ```javascript
-Agent({ model: "haiku", prompt: "<IMPLEMENT brief>" });
-Agent({ model: "sonnet", prompt: "<DEBUG_DIAG brief; NO edits>" });
-Agent({ model: "haiku", prompt: "<FIX brief with diagnosis>" });
+Agent({ subagent_type: "Explore",         model: "haiku", prompt: "<DISCOVERY brief>" });
+Agent({ subagent_type: "Plan",            model: "sonnet", prompt: "<DEBUG_DIAG brief; NO edits>" });
+Agent({ subagent_type: "general-purpose", model: "haiku", prompt: "<IMPLEMENT/FIX brief with plan adherence>" });
+Agent({ subagent_type: "supervisor",      model: "sonnet", prompt: "<CODE_REVIEW brief>" });
 ```
 
 ### Two commander gates per flow
