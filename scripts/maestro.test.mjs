@@ -1523,19 +1523,20 @@ describe("v9.5 review fixes (W-1 verify-return case + W-2 stdin)", () => {
     // A real chain member (deepseek-v4-flash) → ok, hint is a valid Agent(...) spec
     const good = runFresh(["spawn", "--lane", "IMPLEMENT"]);
     const gj = JSON.parse(good.stdout);
-    assert.equal(gj.ok, true, "chain-member env spawns cleanly");
+    assert.equal(gj.preflight.ok, true, "chain-member env spawns cleanly");
+    assert.ok(!gj.blocked, "not blocked when preflight ok");
     // The <tier>-combo alias is accepted as a first-class match (no undefined-block)
     const combo = spawnSync(process.execPath, [join(__dirname, "maestro.mjs"), "spawn", "--lane", "IMPLEMENT"], {
       env: { ...process.env, ANTHROPIC_DEFAULT_HAIKU_MODEL: "haiku-combo" }, encoding: "utf8",
     });
     const cj = JSON.parse(combo.stdout);
-    assert.equal(cj.ok, true, "haiku-combo alias accepted");
+    assert.equal(cj.preflight.ok, true, "haiku-combo alias accepted");
     // An unknown model still blocks, but now WITH the real reason (W-9 fix)
     const bad = spawnSync(process.execPath, [join(__dirname, "maestro.mjs"), "spawn", "--lane", "IMPLEMENT"], {
       env: { ...process.env, ANTHROPIC_DEFAULT_HAIKU_MODEL: "totally-unknown-model" }, encoding: "utf8",
     });
     const bj = JSON.parse(bad.stdout);
-    assert.equal(bj.ok, false, "unknown model still blocked");
+    assert.equal(bj.preflight.ok, false, "unknown model still blocked");
     assert.equal(bj.blocked, true, "blocked flag set");
     assert.ok(typeof bj.spawnHint === "string" && bj.spawnHint.startsWith("BLOCKED: "), "blocked spawn surfaces the reason (not 'BLOCKED: undefined')");
     assert.ok(!/BLOCKED: undefined/.test(bj.spawnHint), "no more 'BLOCKED: undefined'");
