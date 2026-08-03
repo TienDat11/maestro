@@ -1518,4 +1518,26 @@ describe("v9.5 review fixes (W-1 verify-return case + W-2 stdin)", () => {
     const j3 = JSON.parse(r3.stdout);
     assert.ok(j3.errors.some(e => /invalid JSON/.test(e)), "garbage stdin reports 'invalid JSON'");
   });
+
+  test("W-9: spawn preflight accepts <tier>-combo and never reports 'BLOCKED: undefined'", () => {
+    // A real chain member (deepseek-v4-flash) → ok, hint is a valid Agent(...) spec
+    const good = runFresh(["spawn", "--lane", "IMPLEMENT"]);
+    const gj = JSON.parse(good.stdout);
+    assert.equal(gj.ok, true, "chain-member env spawns cleanly");
+    // The <tier>-combo alias is accepted as a first-class match (no undefined-block)
+    const combo = spawnSync(process.execPath, [join(__dirname, "maestro.mjs"), "spawn", "--lane", "IMPLEMENT"], {
+      env: { ...process.env, ANTHROPIC_DEFAULT_HAIKU_MODEL: "haiku-combo" }, encoding: "utf8",
+    });
+    const cj = JSON.parse(combo.stdout);
+    assert.equal(cj.ok, true, "haiku-combo alias accepted");
+    // An unknown model still blocks, but now WITH the real reason (W-9 fix)
+    const bad = spawnSync(process.execPath, [join(__dirname, "maestro.mjs"), "spawn", "--lane", "IMPLEMENT"], {
+      env: { ...process.env, ANTHROPIC_DEFAULT_HAIKU_MODEL: "totally-unknown-model" }, encoding: "utf8",
+    });
+    const bj = JSON.parse(bad.stdout);
+    assert.equal(bj.ok, false, "unknown model still blocked");
+    assert.equal(bj.blocked, true, "blocked flag set");
+    assert.ok(typeof bj.spawnHint === "string" && bj.spawnHint.startsWith("BLOCKED: "), "blocked spawn surfaces the reason (not 'BLOCKED: undefined')");
+    assert.ok(!/BLOCKED: undefined/.test(bj.spawnHint), "no more 'BLOCKED: undefined'");
+  });
 });

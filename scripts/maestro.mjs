@@ -4504,20 +4504,29 @@ function preflightSpawn(targetTier, taskLabel) {
   const envModel = (process.env[envKey] || "").trim();
   const tierChain = MODELS[targetTier]?.chain || [];
   const resolved = envModel || primaryModel(targetTier);
-  const chainMatch = tierChain.includes(resolved);
+  // v9.5 (W-9): accept the `<tier>-combo` gateway alias (e.g. haiku-combo) as a
+  // first-class match — it routes to the tier's chain but is not a literal chain
+  // member, so the old `chain.includes` blocked EVERY spawn with a useless
+  // "BLOCKED: undefined". Only exact `<tier>-combo` is accepted — no prefix games.
+  const tierAliasMatch = typeof resolved === "string" && resolved === `${targetTier.toLowerCase()}-combo`;
+  const chainMatch = tierChain.includes(resolved) || tierAliasMatch;
   const note = chainMatch
     ? null
-    : `Resolved '${resolved}' is not in MODELS.${targetTier}.chain=[${tierChain.join(",")}]. ` +
-      `Either set ${envKey} to a valid model, or accept that the spawner is ` +
-      `running on its own model (likely opus-4.8).`;
+    : `Resolved '${resolved}' is not in MODELS.${targetTier}.chain=[${tierChain.join(",")}] and is not a <tier>-combo alias. ` +
+      `Either set ${envKey} to a valid model (e.g. ${MODELS[targetTier]?.chain?.[0] || "a chain member"}), ` +
+      `or accept that the spawner is running on its own model (likely opus-4.8).`;
   const result = {
     targetTier,
     envKey,
     envValue: envModel || "(unset)",
     resolvedModel: resolved,
     chainMatch,
+    tierAliasMatch: tierAliasMatch || false,
     taskLabel: taskLabel || null,
     ok: chainMatch,
+    // v9.5 (W-9): the human-readable note is now part of the result, so callers
+    // (spawn / spawn-hint) surface the real reason instead of "BLOCKED: undefined".
+    note,
     timestamp: new Date().toISOString(),
   };
   // Audit log — every spawn lands in state.json.__spawns for forensics
