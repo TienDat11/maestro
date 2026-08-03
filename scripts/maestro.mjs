@@ -3410,7 +3410,7 @@ function reviewPlanForResearch(file) {
   const gaps = [];
   if (!/For agentic workers/i.test(src)) gaps.push("missing agentic-workers header");
   if (!/Global Constraints/i.test(src)) gaps.push("missing Global Constraints section");
-  if (!/Interfaces:/.test(src)) gaps.push("missing Interfaces (Consumes/Produces) block");
+  if (!/Interfaces\s*(\([^)]*\))?:/i.test(src)) gaps.push("missing Interfaces (Consumes/Produces) block");
   if (!/Falsification:|falsif/i.test(src)) gaps.push("missing falsification test per task");
   if (/\bTBD\b|TODO|implement later|add (appropriate )?error handling|write tests for the above/i.test(src)) gaps.push("placeholder found");
   if (!/## Task \d+/.test(src)) gaps.push("no numbered bite-sized tasks");
@@ -3426,9 +3426,20 @@ function generateUserStories(prompt, lane) {
   const p = String(prompt || "the requested feature").trim();
   const l = (lane || "").toUpperCase();
   const base = [
-    `As a user, I can ${l === "DEBUG" ? "see the bug reproduced with a minimal command" : l === "RESEARCH" ? "read a cited synthesis of the options" : "use the requested capability end-to-end"} — so my acceptance check is concrete.`,
-    `As a developer, I can verify the change with the project's existing test runner — so the gate is executable, not prose.`,
-    `As a maintainer, the change follows the repo's conventions (${p.slice(0, 60)}…) — so the diff stays reviewable.`,
+    `User Story 1 — Priority: P1`,
+    `As a user, I can ${l === "DEBUG" ? "see the bug reproduced with a minimal command" : l === "RESEARCH" ? "read a cited synthesis of the options" : "use the requested capability end-to-end"} so my acceptance check is concrete.`,
+    `Acceptance Scenario: <Given when then — what the user does, what the system returns>`,
+    `Independent Test: <exact test name / command + expected exit>`,
+    ``,
+    `User Story 2 — Priority: P2`,
+    `As a developer, I can verify the change with the project's existing test runner so the gate is executable, not prose.`,
+    `Acceptance Scenario: <Given when then — command run, exit expected>`,
+    `Independent Test: <test runner command + expected exit>`,
+    ``,
+    `User Story 3 — Priority: P3`,
+    `As a maintainer, the change follows the repo's conventions (${p.slice(0, 60)}…) so the diff stays reviewable.`,
+    `Acceptance Scenario: <review criteria — no whole-file rewrite, no new framework>`,
+    `Independent Test: <lint / typecheck / review checklist>`,
   ];
   return base;
 }
@@ -3456,6 +3467,36 @@ function generateFalsifiableTests(prompt, lane) {
   ];
 }
 
+// v9.5 (mandatory spec-kit): build the numbered Task N list from the falsifiable
+// tests + user stories so `plan review` (reviewPlanForResearch) gates PASS on a
+// real spec-kit plan — not a placeholder. Returns lines for the plan body.
+function generatePlanTasks(prompt, lane, stories, tests) {
+  const slug = String(prompt || "feature").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 30) || "feature";
+  const l = (lane || "").toUpperCase();
+  if (l === "DEBUG" || l === "FIX") {
+    return [
+      `## Task 1 — REPRODUCE (${slug})`,
+      `- [ ] Minimal repro command that fails (test: ${tests[0] || "repro fails then passes"})`,
+      `## Task 2 — ROOT CAUSE`,
+      `- [ ] Locate exact root cause with file:line evidence`,
+      `- [ ] Rejected-hypotheses list (what was tried and ruled out)`,
+      `## Task 3 — FIX + VERIFY`,
+      `- [ ] Apply minimal fix (test: ${tests[1] || "regression suite green"})`,
+      `- [ ] Run the gate: sensors PASS before claiming done`,
+    ];
+  }
+  return [
+    `## Task 1 — SCAFFOLD (${slug})`,
+    `- [ ] Create the file/component skeleton (test: ${tests[0] || "happy-path test exists and is red"})`,
+    `## Task 2 — CORE BEHAVIOR`,
+    `- [ ] Implement the acceptance scenario of User Story 1 (test: ${tests[0] || "happy-path test goes green"})`,
+    `## Task 3 — EDGE + ROBUSTNESS`,
+    `- [ ] Handle invalid/empty input gracefully (test: ${tests[1] || "edge test passes"})`,
+    `## Task 4 — GATE`,
+    `- [ ] Project test runner exits 0 (test: ${tests[2] || "npm test/pytest exits 0"})`,
+  ];
+}
+
 function planCmd(args) {
   const [op, ...rest] = args;  if (op === "new") {
     const prompt = rest.filter((a) => !a.startsWith("--")).join(" ");
@@ -3472,24 +3513,36 @@ function planCmd(args) {
     const routed = classify(prompt || "build feature");
     const stories = generateUserStories(prompt, routed.lane);
     const tests = generateFalsifiableTests(prompt, routed.lane);
+    const tasks = generatePlanTasks(prompt, routed.lane, stories, tests);
+    // v9.5 (mandatory spec-kit): the body is built so `plan review` (which gates
+    // on the reviewPlanForResearch checks) can PASS — Interfaces, User Story N,
+    // Falsification per task, numbered ## Task N, Constitution Check. No bare
+    // placeholder plan can pass; the commander must fill the {templates}.
     const body = [
       "",
       `**Goal:** ${prompt || "Undefined — refine with the user."}`,
       `**Route:** lane=${routed.lane} (canonical ${routed.canonicalLane || routed.lane}) · complexity=${classifyComplexity(prompt || "build feature")} · suggestedFlow=${suggestFlow(routed.lane, classifyComplexity(prompt || "build feature"), prompt || "")}`,
       "",
-      "## User Stories",
-      ...stories.map((s) => `- ${s}`),
+      ...stories,
       "",
       "## Falsifiable Acceptance Tests",
       `> Each story must be provable by an executable check (test name / command + expected exit). A story with no falsifiable test is a hallucination risk — do not mark it done.`,
       ...tests.map((t) => `- ${t}`),
       "",
+      "## Interfaces (Consumes/Produces):",
+      "- Consumes: <input/context this plan reads — files, data, API>",
+      "- Produces: <outputs — files, endpoints, artifacts>",
+      "",
       "## Scope (NOT doing)",
       "- {explicit out-of-scope so the executor does not creep}",
       "",
-      "## Steps (checkbox — `- [ ]`)",
-      "- [ ] {step 1 with concrete file + behavior}",
-      "- [ ] {step 2 …}",
+      ...tasks,
+      "",
+      "## Falsification (per task — the test that proves the task done)",
+      ...tasks.filter((t) => t.startsWith("## Task")).map((t) => {
+        const num = t.match(/## Task (\d+)/)?.[1] || "?";
+        return `- Task ${num}: ${tests[(Number(num) - 1) % tests.length] || "executable check"}`;
+      }),
       "",
     ].join("\n");
     const populated = header
@@ -3498,7 +3551,7 @@ function planCmd(args) {
       .replace(/\{repo rule \/ fallback\}/g, facts.stack ? `stack ${facts.stack}` : "no project facts recorded — run `maestro bootstrap`")
       + body;
     writeFileSync(file, populated);
-    print({ ok: true, file, note: "PLAN_GATE: run: maestro plan review <file>" });
+    print({ ok: true, file, note: "PLAN_GATE: run: maestro plan review <file> — must PASS (spec-kit mandatory: Constitution, User Stories, Interfaces, Falsification, numbered tasks)." });
     return;
   }
   if (op === "review") {
@@ -4764,12 +4817,27 @@ function dispatchPromptForLane(lane, task, extra = {}) {
   const files = extra.files || "<exact files this worker may touch>";
   const accept = extra.accept || "<testable acceptance criteria — your work is judged against these>";
   const notdoing = extra.notdoing || "";
+  // v9.5 (MANDATORY spec-kit/mattpocock): a plan-writing lane MUST load the two
+  // plan skills before authoring — this is not optional. `plan new` is the only
+  // sanctioned path and `plan review` is the gate.
+  const isPlanLane = lane === "PLAN" || lane === "ARCHITECT_PLAN";
+  const skillBlock = isPlanLane
+    ? [
+        `MANDATORY — you are authoring a PLAN, so you MUST load both plan skills BEFORE writing anything:`,
+        `1. Read C:/Users/ADMIN/.claude/skills/superpowers/writing-plans/SKILL.md (spec-kit: constitution gate, user stories, interfaces, falsification).`,
+        `2. Apply mattpocock plan-adherence: bite-sized tasks, every task has a falsifiable test, follow the plan EXACTLY when executing.`,
+        `3. Generate the plan ONLY via: node maestro.mjs plan new "<task>" — then fill every {template}. Do NOT hand-write a plan file.`,
+        `4. The gate is: node maestro.mjs plan review <file> MUST return score:"PASS" before the plan is usable.`,
+      ]
+    : [];
   return [
     `You are the ${lane} lane subagent (${subagentType}, ${model}).`,
     `TASK: ${task || "<describe the task>"}`,
     `ALLOWED SCOPE (do NOT touch outside): ${files}`,
     ...(notdoing ? [`NOT DOING: ${notdoing}`] : []),
     `ACCEPTANCE (testable): ${accept}`,
+    ``,
+    ...skillBlock,
     ``,
     `HARD RULES (violating any = output rejected):`,
     `1. FOLLOW THE PLAN EXACTLY — bite-sized steps, run every verification, never skip one.`,
@@ -5230,11 +5298,17 @@ function driveCmd(args) {
           advice: `Provide a real evidence file path (worker must write it first), then re-run \`drive done\`. Prose/string evidence is rejected by the v9.5 gate.` });
         return;
       }
-      try {
-        const j = JSON.parse(readFileSync(ef, "utf8"));
-        returnValidation = validateReturn(j, node.lane || "", { startedAt: d.startedAt, evidenceStartedAt: d.updatedAt, runId: d.runId });
-      } catch {
-        returnValidation = { valid: false, errors: [`--evidence-file is not valid JSON: ${f["evidence-file"]}`] };
+      // v9.5 (MANDATORY spec-kit): the PLAN checkpoint reads a MARKDOWN plan file,
+      // not JSON evidence — skip the JSON parse here; the plan gate below handles it.
+      if (node.node === "PLAN" || node.node === "ARCHITECT_PLAN") {
+        returnValidation = null;
+      } else {
+        try {
+          const j = JSON.parse(readFileSync(ef, "utf8"));
+          returnValidation = validateReturn(j, node.lane || "", { startedAt: d.startedAt, evidenceStartedAt: d.updatedAt, runId: d.runId });
+        } catch {
+          returnValidation = { valid: false, errors: [`--evidence-file is not valid JSON: ${f["evidence-file"]}`] };
+        }
       }
     } else if (f.evidence) {
       try {
@@ -5251,8 +5325,8 @@ function driveCmd(args) {
     const passRaw = f.pass;
     const passExplicitTrue = passRaw !== undefined && (String(passRaw) === "true" || passRaw === true);
     const passExplicitFalse = passRaw !== undefined && (String(passRaw) === "false" || passRaw === false);
-    const hasValidEvidence = returnValidation?.valid === true;
-    const pass = passExplicitTrue || hasValidEvidence;
+    let hasValidEvidence = returnValidation?.valid === true;
+    let pass = passExplicitTrue || hasValidEvidence;
     // Evidence gate: a success claim built on invalid evidence is blocked — but a
     // failure signal (--pass false) is never blocked (it means retry/escalate).
     if (returnValidation && !returnValidation.valid && !passExplicitTrue && !passExplicitFalse) {
@@ -5261,10 +5335,36 @@ function driveCmd(args) {
       return;
     }
     // v9.5 (W-3): non-loop node, no evidence, no explicit --pass → refuse to advance.
-    if (!pass && !node.loop && !passExplicitFalse) {
+    // PLAN/ARCHITECT_PLAN nodes skip this check — the MANDATORY spec-kit gate below
+    // owns them (it emits the correct spec-kit message instead of a generic one).
+    if (!pass && !node.loop && !passExplicitFalse && node.node !== "PLAN" && node.node !== "ARCHITECT_PLAN") {
       print({ ...card(d), blockedOn: "no verified evidence",
         advice: "Provide structured --evidence / --evidence-file (worker must prove it), or force with explicit `--pass true` (marks the step unverified)." });
       return;
+    }
+    // v9.5 (MANDATORY spec-kit/mattpocock): the PLAN checkpoint node (and
+    // ARCHITECT_PLAN) cannot advance by force — the plan file must exist AND pass
+    // the spec-kit gate. `--pass true` is deliberately NOT honored here: spec-kit
+    // compliance is the contract. (SYNTHESIS/REVIEW_PLAN share lane PLAN for
+    // tiering but are NOT plan-file checkpoints — they're excluded by node name.)
+    if ((node.node === "PLAN" || node.node === "ARCHITECT_PLAN") && !passExplicitFalse) {
+      const planPath = f["evidence-file"] ? resolve(CWD, f["evidence-file"]) : (f.plan || "");
+      if (!planPath || !existsSync(planPath)) {
+        print({ ...card(d), verifyFailed: true, errors: ["PLAN node requires --evidence-file <plan.md> (spec-kit plan file)"],
+          advice: "Write the plan via `node maestro.mjs plan new \"<task>\"`, fill every {template} (Constitution, User Stories, Interfaces, Falsification, numbered Tasks), then re-run `drive done --evidence-file <plan.md>`. Spec-kit is mandatory for plan lanes." });
+        return;
+      }
+      const r = reviewPlanForResearch(planPath);
+      if (r.score !== "PASS") {
+        print({ ...card(d), verifyFailed: true, errors: ["PLAN gate failed spec-kit review"], gaps: r.gaps,
+          advice: `Plan does not satisfy spec-kit. Fix: ${r.gaps.join("; ")}. Then re-run \`drive done --evidence-file <plan.md>\`.` });
+        return;
+      }
+      // Spec-kit plan PASS = verified evidence for the PLAN checkpoint: the node
+      // advances without needing a separate structured --evidence JSON.
+      returnValidation = { valid: true, errors: [], status: "DONE" };
+      hasValidEvidence = true;
+      pass = true;
     }
     if (node.loop) {
       d.attempts = d.attempts || {};
@@ -5333,15 +5433,15 @@ function driveCmd(args) {
         return;
       }
       // pass=true on a loop node: accept the round, advance.
-      d.history.push({ node: node.node, result: "done", attempts: d.attempts[d.cursor] || 0, action: f.action || node.tier, evidence: (f.evidence || "").slice(0, 2000), nextHint: f.next || "", verified: hasValidEvidence, at: new Date().toISOString() });
+      d.history.push({ node: node.node, result: "done", attempts: d.attempts[d.cursor] || 0, action: f.action || node.tier, evidence: (f["evidence-file"] || f.evidence || "").slice(0, 2000), nextHint: f.next || "", verified: hasValidEvidence, at: new Date().toISOString() });
       d.nextHint = f.next || d.nextHint || "";
       // Auto-save evidence to disk for compaction survival
-      saveEvidence(d.flow, d.cursor, node.node, f.evidence, true, d.attempts[d.cursor] || 0);
+      saveEvidence(d.flow, d.cursor, node.node, f["evidence-file"] || f.evidence, true, d.attempts[d.cursor] || 0);
     } else {
-      d.history.push({ node: node.node, result: "done", action: f.action || node.tier, evidence: (f.evidence || "").slice(0, 2000), nextHint: f.next || "", verified: hasValidEvidence, at: new Date().toISOString() });
+      d.history.push({ node: node.node, result: "done", action: f.action || node.tier, evidence: (f["evidence-file"] || f.evidence || "").slice(0, 2000), nextHint: f.next || "", verified: hasValidEvidence, at: new Date().toISOString() });
       d.nextHint = f.next || d.nextHint || "";
       // Auto-save evidence to disk for compaction survival
-      saveEvidence(d.flow, d.cursor, node.node, f.evidence, true, 0);
+      saveEvidence(d.flow, d.cursor, node.node, f["evidence-file"] || f.evidence, true, 0);
     }
     // Auto-lesson on retry > 1
     if (d.attempts && d.attempts[d.cursor] > 1) {

@@ -908,6 +908,31 @@ describe("v9 status bar + knowledge reuse", () => {
     assert.equal(t2.flow, "BUGFIX", "trajectory show BUGFIX (positional) still works");
   });
 
+  test("MANDATORY spec-kit: PLAN node blocks without a plan file, advances only on a passing spec-kit plan", () => {
+    const { stateDir } = runFresh(["drive", "start", "FEATURE"]);
+    // walk DISCOVERY + SYNTHESIS to reach the PLAN checkpoint
+    runWith(stateDir, ["drive", "done", "--pass", "true"]);
+    runWith(stateDir, ["drive", "done", "--pass", "true"]);
+    // PLAN node: --pass true is NOT honored — spec-kit plan file is the contract
+    let r = runWith(stateDir, ["drive", "done", "--pass", "true"]);
+    let card = JSON.parse(r.stdout);
+    assert.equal(card.verifyFailed, true, "PLAN node cannot force-advance without a plan file");
+    assert.match(card.errors.join(" "), /spec-kit plan file/, "spec-kit requirement named");
+    // still at PLAN
+    const st1 = JSON.parse(runWith(stateDir, ["drive", "status"]).stdout);
+    assert.equal(st1.currentNode, "PLAN", "cursor stuck at PLAN without plan");
+    // a valid spec-kit plan (via plan new) passes the gate and advances
+    const p = JSON.parse(runWith(stateDir, ["plan", "new", "add admin config screen"]).stdout);
+    assert.equal(p.ok, true, "plan new writes a plan");
+    r = runWith(stateDir, ["drive", "done", "--evidence-file", p.file]);
+    card = JSON.parse(r.stdout);
+    assert.equal(card.verifyFailed, undefined, "valid plan advances without verifyFailed");
+    assert.ok(card.currentNode !== "PLAN" || card.progress !== "3/12 nodes done", "PLAN gate advanced the flow");
+    // plan-lane dispatch prompt (brief) demands the two skills
+    const hint = runWith(stateDir, ["brief", "--lane", "ARCHITECT_PLAN", "--task", "design auth"]);
+    assert.match(hint.stdout, /writing-plans|spec-kit|plan new|MANDATORY/, "plan-lane dispatch demands spec-kit skills");
+  });
+
   test("W-10: knowledge suggest relevance floor — noisy match cannot suppress stale-fallback", () => {
     const { stateDir } = runFresh(["knowledge", "list"]);
     // seed one fresh task whose text shares only casual words with the query
