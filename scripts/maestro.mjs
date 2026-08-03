@@ -2765,24 +2765,34 @@ async function knowledgeCmd(args) {
     const now = Date.now();
     const LAMBDA = 0.01 / (30 * 864e5); // ~half-life 30d for 0.01
     const RECENCY_MS = 90 * 864e5;       // v9.3: a 90-day window defines "fresh"
-    const results = [...seen.values()]
+    // v9.5 (W-10): relevance floor — a noisy match (e.g. BM25 0.288 on a 1-task
+    // corpus) is NOT a real match. Below the floor it counts as unmatched, so the
+    // stale-fallback (google_search) fires instead of returning garbage silently.
+    const RELEVANCE_FLOOR = 0.5;
+    const rawResults = [...seen.values()]
       .map((r) => ({ ...r, final: r.score * Math.exp(-LAMBDA * Math.max(0, now - (r.doc.ts || now))) }))
       .filter((r) => r.doc.outcome !== "failed")
       .sort((a, b) => b.final - a.final)
-      .slice(0, 5)
+      .slice(0, 5);
+    const floorDropped = rawResults.filter((r) => r.final < RELEVANCE_FLOOR).length;
+    const results = rawResults
+      .filter((r) => r.final >= RELEVANCE_FLOOR)
       .map((r) => ({ id: r.id, taskFamily: r.doc.taskFamily, intent: r.doc.intent, projectName: r.doc.projectName, projectId: r.doc.projectId, score: +r.final.toFixed(3), ageDays: Math.round((now - (r.doc.ts || now)) / 864e5), rootCause: r.doc.rootCause, solution: r.doc.solutionSummary, planPath: r.doc.planPath }));
     // v9.3 — google_search auto-fallback (mandatory when retrieval is stale/empty):
     // if there is no cross-project match, or every candidate is older than 90 days,
     // do NOT re-research from scratch. Flag stale + emit the web query + the exact
     // ingest command so the commander routes DEEP_SEARCH (google_search MCP) and the
-    // fresh finding lands back in the store.
+    // fresh finding lands back in the store. v9.5: an all-below-floor result set is
+    // ALSO stale (nothing is relevant enough to reuse).
     const stale = results.length === 0 || results.every((r) => r.ageDays * 864e5 > RECENCY_MS);
     print({
       intent, results, matched: results.length,
       stale,
+      floor: RELEVANCE_FLOOR,
+      floorDropped,
       webQuery: stale ? query : null,
       fallback: stale
-        ? `No FRESH cross-project match (${results.length} stale/unmatched). MANDATORY fallback: run google_search (mcp__aibox__google_search or WebSearch) for "${query}", then ingest the finding: node maestro.mjs knowledge ingest-web --family ${intent || "task"} --symptoms "${query}" --title <T> --url <U> --solution <sol> [--root-cause <rc>]`
+        ? `No FRESH cross-project match (${results.length} matched, ${floorDropped} below relevance floor ${RELEVANCE_FLOOR}). MANDATORY fallback: run google_search (mcp__aibox__google_search or WebSearch) for "${query}", then ingest the finding: node maestro.mjs knowledge ingest-web --family ${intent || "task"} --symptoms "${query}" --title <T> --url <U> --solution <sol> [--root-cause <rc>]`
         : null,
       retrieval: ["bm25", ...(process.env.AIBOX_EMBEDDING_KEY || process.env.ANTHROPIC_AUTH_TOKEN ? ["dense"] : []), ...(rk.backend !== "none" ? ["rerank"] : [])],
       rerank: rk.backend !== "none" ? (reranked ? "active" : "skipped") : "off",

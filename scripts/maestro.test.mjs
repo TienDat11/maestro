@@ -895,6 +895,29 @@ describe("v9 status bar + knowledge reuse", () => {
     assert.ok(/ingest-web/.test(j.fallback), "fallback must carry the ingest command");
   });
 
+  test("W-10: knowledge suggest relevance floor — noisy match cannot suppress stale-fallback", () => {
+    const { stateDir } = runFresh(["knowledge", "list"]);
+    // seed one fresh task whose text shares only casual words with the query
+    const dir = join(stateDir, "knowledge");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "tasks.jsonl"),
+      JSON.stringify({ id: "T-000001", intent: "bug", taskFamily: "fix year fallback", symptoms: "query 2026 blocked",
+        rootCause: "season fallback", solutionSummary: "respect explicit year", normalizedSig: "year fallback",
+        ts: Date.now(), outcome: "success", projectName: "husc", projectId: "x" }) + "\n", "utf8");
+    // irrelevant query shares only generic tokens → below the 0.5 floor → stale:true
+    const out = runWith(stateDir, ["knowledge", "suggest", "segmentation pytorch vision model"]);
+    const j = JSON.parse(out.stdout);
+    assert.equal(j.matched, 0, "noise match is dropped by the relevance floor");
+    assert.equal(j.stale, true, "dropping below floor keeps the stale-fallback active (W-10)");
+    assert.equal(j.webQuery, "segmentation pytorch vision model", "google fallback still fires");
+    assert.ok(typeof j.floor === "number" && j.floor > 0, "floor surfaced in output");
+    // a genuinely relevant query still matches fresh
+    const rel = runWith(stateDir, ["knowledge", "suggest", "fix year fallback blocking query"]);
+    const rj = JSON.parse(rel.stdout);
+    assert.equal(rj.matched, 1, "relevant query still matches");
+    assert.equal(rj.stale, false, "relevant fresh match is not stale");
+  });
+
   test("knowledge ingest-web writes a fresh web-sourced record", () => {
     const { stateDir } = runFresh(["knowledge", "list"]);
     const r = runWith(stateDir, ["knowledge", "ingest-web",
