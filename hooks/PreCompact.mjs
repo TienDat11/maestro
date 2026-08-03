@@ -113,6 +113,14 @@ function snapshot() {
   // weakest step and can re-run focusing on it before advancing.
   snap.stepSummary = computeStepSummary(d?.history || []);
   snap.trajectoryTail = (d?.history || []).slice(-5).map((h) => ({ node: h.node, result: h.result }));
+  // v9.4: next ACTION — the first node not yet done ("việc chưa làm" survives the
+  // context wipe). The node NAMES are persisted on __drive at `drive start`.
+  if (d?.nodes && d?.nodeStatus) {
+    const nextIdx = d.nodeStatus.findIndex((s) => s !== "done");
+    snap.nextAction = nextIdx >= 0 && d.nodes[nextIdx]
+      ? { node: d.nodes[nextIdx], index: nextIdx, done: d.nodeStatus.filter((s) => s === "done").length }
+      : (d.complete ? { node: "DONE", done: true } : null);
+  }
   snap.readTracePruned = pruneReadTrace();
   return snap;
 }

@@ -54,6 +54,13 @@ process.stdin.on('end', () => {
       const done = d.nodeStatus.filter((s) => s === 'done').length;
       lines.push(`Progress: ${done}/${d.nodeStatus.length} nodes done. Run \`maestro drive status\` for the run-card.`);
     }
+    // v9.4: the NEXT undone action — "việc chưa làm" survives the compact, so the
+    // resumed session knows exactly what to dispatch next (no context re-derivation).
+    if (snap.nextAction && snap.nextAction.node && snap.nextAction.node !== 'DONE') {
+      const done = snap.nextAction.done ?? d?.nodeStatus?.filter((s) => s === 'done').length ?? '?';
+      const total = d?.nodeStatus?.length ?? '?';
+      lines.push(`Next action: node "${snap.nextAction.node}" (${done}/${total} done) — dispatch the ${snap.nextAction.node} step.`);
+    }
     // v9.3: step-quality reflection — name the weakest step so the resumed session
     // knows exactly what to re-run before advancing (PRM analog, surfaces step grades).
     if (snap.stepSummary && snap.stepSummary.weakest && snap.stepSummary.avgScore != null) {
