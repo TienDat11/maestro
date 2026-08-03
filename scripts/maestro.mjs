@@ -621,8 +621,8 @@ const ROUTING_RULES = [
   { lane: "ARCHITECT_PLAN", re: /\b(architecture|architect|design (the|a|an) (system|architecture)|kiến trúc|thiết kế (hệ thống|kiến trúc)|plan the architecture|design the (overall|whole) (system|approach))\b/i, weight: 3 },
   { lane: "PLAN", re: /\b(ralplan|consensus plan|plan this|design (a|the) (plan|approach)|architecture for|lên kế hoạch|kế hoạch chi tiết|plan cho|vạch (ra )?kế hoạch)\b/i, weight: 3 },
   { lane: "RESEARCH", re: /\b(sciomc|research|investigate|literature|benchmark study|compare approaches|state of the art|nghiên cứu|khảo sát|tìm hiểu|so sánh (các )?cách|đọc tài liệu)\b/i, weight: 3 },
-  { lane: "DEEP_RESEARCH", re: /\b(deep research|deep[- ]?dive|multi[- ]?source|research (deeply|thoroughly)|nghiên cứu sâu|đào sâu|so sánh nhiều nguồn)\b/i, weight: 3 },
-  { lane: "DISCOVERY", re: /\b(explore (the )?(codebase|repo|code)|codebase scan|discover|map (the )?code|đọc (codebase|code|repo)|khám phá (codebase|code)|tìm hiểu (cấu trúc|codebase)|quét (codebase|code))\b/i, weight: 3 },
+  { lane: "DEEP_RESEARCH", re: /\b(deep research|deep[- ]?dive|multi[- ]?source|research (deeply|thoroughly)|nghiên cứu sâu|đào sâu|so sánh nhiều nguồn)\b/i, weight: 4 },
+  { lane: "DISCOVERY", re: /\b(explore (the )?(codebase|repo|code)|codebase scan|discover|map (the )?code|đọc (codebase|code|repo)|khám phá (codebase|code)|tìm hiểu (cấu trúc|codebase)|quét (codebase|code))\b/i, weight: 4 },
   { lane: "BUILD_AUTO", re: /\b(autopilot|build me|create me|full auto|end[- ]?to[- ]?end|from scratch|tự động (xây|tạo)|làm giúp (tôi )?(hết|toàn bộ))\b/i, weight: 3 },
   { lane: "BUILD_PERSIST", re: /\b(ralph|don'?t stop|must complete|finish (this|it)|keep going|until done|boulder|đừng dừng|làm cho xong)\b/i, weight: 3 },
   // RELEASE: only matches a release/deploy/publish *action* — bare 'production' alone must not hijack a feature request.
@@ -633,7 +633,7 @@ const ROUTING_RULES = [
   { lane: "WRITE_TESTS", re: /\b(write (unit |integration |e2e )?tests|add tests|new unit tests|viết test|viết (unit )?test|bổ sung test)\b/i, weight: 2 },
   { lane: "VERIFY", re: /\b(verify|prove it works|evidence|did (it|this) actually|confirm (the )?fix|xác minh|kiểm chứng|chứng minh (là )?đúng|confirm)\b/i, weight: 2 },
   { lane: "CODE_REVIEW", re: /\b(review (the |a |this )?(code|diff|pr|pull request)|code review|review changes|xem lại (code|diff)|review (code|diff))\b/i, weight: 2 },
-  { lane: "DEEP_SEARCH", re: /\b(deep search|search the web|find online|tìm kiếm (sâu|trên web)|search internet|google it)\b/i, weight: 2 },
+  { lane: "DEEP_SEARCH", re: /\b(deep search|search the web|find online|tìm kiếm (sâu|trên web)|search internet|google it)\b/i, weight: 4 },
   { lane: "MECHANICAL", re: /\b(typo|rename|comment|reformat|format|whitespace|spelling|đổi tên|sửa (typo|chính tả)|format (lại )?code)\b/i, weight: 2 },
   { lane: "HEAVY", re: /\b(bulk|mass|across all|every file|huge context|whole repo|hàng loạt|toàn bộ (file|repo)|xử lý (khối|lớn))\b/i, weight: 2 },
   // generic build verbs (lowest priority — only if nothing more specific hit)
