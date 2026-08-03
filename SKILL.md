@@ -403,5 +403,6 @@ Maestro content is organized across 7 reference files for progressive disclosure
 | Hook engineering and context management | `references/context.md` |
 | UI design pipeline | `references/ui-design-pipeline.md` |
 | Thinking frameworks | `references/thinking-frameworks.md` |
+| **Opus review-commander prompt** (fair sonnet+maestro vs opus test, full function registry, weakness hunting, RAG hard tasks) | `references/review-commander-prompt.md` |
 
 When runtime behavior and documentation disagree, runtime (scripts/maestro.mjs) wins. Documentation mirrors tested behavior. Stale lessons or artifacts never override current user requirements or executable proof.
