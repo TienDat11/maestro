@@ -50,6 +50,18 @@ models (`haiku*`/`sonnet*`).
 | Sonnet → `plan-*.md` / `lessons.json` | DENY (sonnet lane) |
 | Read-before-edit (file exists but not Read) | DENY (all, **except** `bypassPermissions`/`dontAsk`) |
 
+> **v9.5 (W-11) honesty note:** the lane-model rows above (containment +
+> haiku↛tests + sonnet↛plan) are **effectively dead in practice** because the
+> PreToolUse hook input has NO `model` field — every real Agent call arrives as
+> `model='unknown'` (main session AND subagents), which the hook cannot tell apart.
+> So the enforcement that actually runs today is: safety gates (dangerous bash,
+> semantic danger, spawn contract, AI-commit lines, compiled constraints) + the
+> universal read-before-edit. Lane-tier edit restrictions are enforced by the
+> **dispatch brief** (spawn contract block) rather than by the hook. To restore
+> hook-level lane blocks, the subagent tool-call would need model metadata, or the
+> policy must move to session-scoped state (explicit agent-id allowlist) — see the
+> growth roadmap in the review report.
+
 Reads are recorded in `.omc/maestro/read-trace.json` (honours `MAESTRO_STATE_DIR`;
 absolutized + slash-normalized so a relative `src/x.ts` and an absolute
 `C:/…/src/x.ts` collide). Override flag `__maestro_allow_override` logs to

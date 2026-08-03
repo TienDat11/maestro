@@ -85,7 +85,7 @@ node maestro.mjs spawns                  # audit the last 20 __spawns entries
 node maestro.mjs workflow new|list [--task T] [--mode pipeline|fanout|adversarial] [--items 'a|b|c']   # v9.4: sinh Workflow script (Claude Code Workflow tool) — main agent nhỏ fan-out discovery→impl→adversarial verify
 node maestro.mjs plan new "<prompt>"     # Tạo ARCHITECT PLAN (commander inline)
 node maestro.mjs plan review "<file>"    # Sonnet review plan
-node maestro.mjs implement "<plan>"      # Haiku implements
+node maestro.mjs implement "<plan>"      # v9.5: alias → spawn spec (Haiku implements via Agent(model:"haiku"))
 node maestro.mjs verify "<file>"         # Sonnet verify
 node maestro.mjs bootstrap [--force]      # First engagement: build facts.json + sourcemap.json
 node maestro.mjs sourcemap [--check|force|view]  # Check/update project source map
@@ -95,7 +95,7 @@ node maestro.mjs policy suggest|best|ingest|table|reward|clear  # learning polic
 node maestro.mjs pattern suggest <flow-type>         # Get calibrated hints
 node maestro.mjs thinking list|for-lane <lane>|show <name>  # Thinking frameworks
 node maestro.mjs loop stall|status|land            # v9: stall detection + escalation ladder + budget landing
-node maestro.mjs tiers                  # Show role definitions
+node maestro.mjs tiers                  # v9.5: alias → spawn spec for IMPLEMENT (role definitions via `models list`/`spawn-contract`)
 node maestro.mjs lessons add|verify|relevant|curator|compile|list   # v9: auto-gate verify, curator, lesson→constraint
 node maestro.mjs knowledge record|distill|suggest|list|index|ingest-web   # v9.3: cross-project reuse + google fallback (suggest stale/empty → MANDATORY google_search → ingest-web)
 node maestro.mjs trajectory record|show --flow <id>   # v9: immutable trajectory WAL
@@ -262,7 +262,7 @@ to the main session model (glm-5.2) and burns the commander budget. Use
 `node maestro.mjs spawn --lane <LANE>` or `node maestro.mjs spawn-hint --lane <LANE>`
 to derive the literal directive.
 
-### v6 lane → `model:` mapping (all 13 lanes)
+### v6 lane → `model:` mapping (canonical lanes — runtime superset is larger, see `spawn-contract`; BUILD default lane is the catch-all when no specific rule hits)
 
 | Lane | `model:` | Why |
 |------|-----------|-----|
@@ -322,7 +322,7 @@ Chi tiet: load skill `/warpfix`.
 ## Experience-Based Learning (v7) — Behavioral (NOT RL)
 
 Day khong phai Reinforcement Learning. Behavioral learning qua structured memory.
-Ky thuat RL that duy nhat: MAB Thompson Sampling + Q-Learning. Con lai: verbal reflection + memory retrieval.
+Cac ky thuat tuong tu RL trong harness: Q-Learning (policy Q-table, dung de chay) + bandit selection (chay o mode mean, **KHONG phai Thompson Sampling** — `thompsonSample`/`banditDataGate` la dead code trong runtime; `ablation` la 5 stub, `grpo` la reward recorder). Con lai: verbal reflection + memory retrieval.
 Xem `references/learning.md`.
 
 ### 1. Reflexion — Verbal Self-Correction
@@ -334,10 +334,10 @@ Reusable code templates per lane: `node maestro.mjs skills add|search|list`
 
 ### 3. 3-Tier Memory System (Week 2)
 Working (turn) -> Episodic (`.omc/memory/episodes/`) -> Semantic (`.omc/memory/semantic/`).
-Consolidation every 10 sessions: `node maestro.mjs memory consolidate`
+Consolidation every 10 sessions: `node maestro.mjs memory consolidate` (alias → `knowledge distill`)
 
 ### 4. MAB Model Selection (Week 3)
-Thompson Sampling for haiku/sonnet/opus per task type. Beta(alpha, beta) posterior.
+Bandit-based tier selection for haiku/sonnet/opus per task type. Note: the runtime uses the **mean**-best arm (`bandit`) — the `thompsonSample`/`banditDataGate` functions are scaffolding, not wired in. Beta(alpha, beta) posterior is a planned upgrade, not shipped.
 
 ### 5. RLAIF Judge (Week 3)
 VERIFY_BATCH_GATE upgrade: LLM-as-judge qualitative review (0-5 scale).
@@ -350,7 +350,7 @@ Bandit-based task difficulty: easy -> medium -> hard. Agent auto-promotes when p
 L1 Intern (10 tasks) -> L2 Junior (50) -> L3 Mid (200) -> L4 Senior (500) -> L5 Staff (1000) -> L6 Principal (2000)
 
 ### Weekly Improvement Loop
-`maestro harness run|trend|compare`, `memory consolidate`, `policy optimize`, `audit`.
+`maestro harness run|trend|compare`, `memory consolidate` (= `knowledge distill`), `policy optimize` (= `policy table` coverage), `audit`.
 
 ---
 

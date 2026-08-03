@@ -3167,8 +3167,10 @@ function trajectoryCmd(args) {
     return;
   }
   if (op === "show") {
-    const flow = rest[0];
-    if (!flow) { print({ error: "trajectory show <flowId>" }); process.exitCode = 2; return; }
+    // v9.5 (W-8): accept `trajectory show --flow <id>` and `trajectory show <id>`.
+    const f = parseFlags(rest);
+    const flow = f.flow || rest.filter((a) => !a.startsWith("--")).join(" ");
+    if (!flow) { print({ error: "trajectory show <flowId> (or --flow <id>)" }); process.exitCode = 2; return; }
     const p = join(TRAJ_DIR, `${flow}.jsonl`);
     if (!existsSync(p)) { print({ flow, events: [] }); return; }
     const events = readFileSync(p, "utf8").trim().split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
@@ -5152,7 +5154,9 @@ function driveCmd(args) {
   };
 
   if (op === "start") {
-    const flow = (rest[0] || "").toUpperCase();
+    // v9.5 (W-7): accept both `drive start BUGFIX` and `drive start --flow BUGFIX`.
+    const f = parseFlags(rest);
+    const flow = String(f.flow || rest[0] || "").toUpperCase();
     if (!FLOWS[flow]) { print({ error: `unknown flow '${flow}'`, flows: Object.keys(FLOWS) }); process.exitCode = 2; return; }
     if (st.__drive && st.__drive.flow && !st.__drive.complete) {
       print({ error: `a flow is already active: ${st.__drive.flow} (${st.__drive.nodeStatus.filter((s) => s === "done").length}/${FLOWS[st.__drive.flow].nodes.length} done). Finish it, or \`maestro drive abort\` first.`, active: st.__drive.flow });

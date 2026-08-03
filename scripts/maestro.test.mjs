@@ -895,6 +895,17 @@ describe("v9 status bar + knowledge reuse", () => {
     assert.ok(/ingest-web/.test(j.fallback), "fallback must carry the ingest command");
   });
 
+  test("W-7/W-8: drive start and trajectory show accept --flow flag syntax", () => {
+    const { stateDir } = runFresh(["drive", "start", "--flow", "BUGFIX"]);
+    const out = JSON.parse(runWith(stateDir, ["drive", "start", "--flow", "BUGFIX"]).stdout);
+    assert.equal(out.flow, "BUGFIX", "drive start --flow BUGFIX works");
+    const t = JSON.parse(runWith(stateDir, ["trajectory", "show", "--flow", "BUGFIX"]).stdout);
+    assert.equal(t.flow, "BUGFIX", "trajectory show --flow BUGFIX parses the flag (W-8)");
+    // positional syntax still works
+    const t2 = JSON.parse(runWith(stateDir, ["trajectory", "show", "BUGFIX"]).stdout);
+    assert.equal(t2.flow, "BUGFIX", "trajectory show BUGFIX (positional) still works");
+  });
+
   test("W-10: knowledge suggest relevance floor — noisy match cannot suppress stale-fallback", () => {
     const { stateDir } = runFresh(["knowledge", "list"]);
     // seed one fresh task whose text shares only casual words with the query
