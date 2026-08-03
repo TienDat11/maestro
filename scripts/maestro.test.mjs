@@ -741,15 +741,25 @@ describe("maestro v6 RL (NOT RL) policy", () => {
 
   test("policy CLI: drive done auto-ingests trajectory into policy.json", () => {
     const { stateDir } = runFresh(["drive", "start", "BUGFIX"]);
-    // BUGFIX has 5 nodes; walk them all, tagging actions
+    // BUGFIX has 5 nodes; walk them all, tagging actions.
+    // v9.5 (W-4): force-advance (--pass true, no verified evidence) marks steps
+    // unverified → the auto-ingest must REFUSE to learn from this trajectory.
     for (const act of ["repro-min", "five-whys", "min-diff", "map-reduce", "lesson"]) {
       const r = runWith(stateDir, ["drive", "done", "--pass", "true", "--action", act]);
       assert.equal(r.code, 0);
     }
-    const r = runWith(stateDir, ["policy", "best", "--flow", "BUGFIX"]);
+    let r = runWith(stateDir, ["policy", "best", "--flow", "BUGFIX"]);
     assert.equal(r.code, 0);
-    const j = JSON.parse(r.stdout);
-    assert.equal(j.episodes, 1, "one episode learned from the driven flow");
+    let j = JSON.parse(r.stdout);
+    assert.equal(j.episodes, 0, "unverified driven flow must NOT poison the policy (W-4)");
+    // A verified trajectory (explicit ingest with verified:true steps) IS learned.
+    r = runWith(stateDir, ["policy", "ingest", "--flow", "BUGFIX",
+      "--history", JSON.stringify([{ node: "REPRODUCE", result: "done", attempts: 1, action: "repro-min", verified: true }])]);
+    assert.equal(r.code, 0);
+    assert.equal(JSON.parse(r.stdout).ok, true, "verified ingest accepted");
+    r = runWith(stateDir, ["policy", "best", "--flow", "BUGFIX"]);
+    j = JSON.parse(r.stdout);
+    assert.equal(j.episodes, 1, "one episode learned from the verified ingest");
     const repro = j.goldenPath.find(p => p.node === "REPRODUCE");
     assert.ok(repro && repro.bestAction === "repro-min", "REPRODUCE learned its tagged action");
   });
