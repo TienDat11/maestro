@@ -616,21 +616,28 @@ function classifyComplexity(prompt) {
 // most specific / highest-priority signals first (process skills before build).
 const ROUTING_RULES = [
   // explicit skill keywords (user already named the lane)
-  { lane: "INTERVIEW", re: /\b(deep[- ]?interview|ouroboros|socratic|too vague|not sure what)\b/i, weight: 3 },
-  { lane: "GOAL", re: /\b(ultragoal|long[- ]?term goal|across sessions|durable goal)\b/i, weight: 3 },
-  { lane: "PLAN", re: /\b(ralplan|consensus plan|plan this|design (a|the) (plan|approach)|architecture for)\b/i, weight: 3 },
-  { lane: "RESEARCH", re: /\b(sciomc|research|investigate|literature|benchmark study|compare approaches|state of the art)\b/i, weight: 3 },
-  { lane: "BUILD_AUTO", re: /\b(autopilot|build me|create me|full auto|end[- ]?to[- ]?end|from scratch)\b/i, weight: 3 },
-  { lane: "BUILD_PERSIST", re: /\b(ralph|don'?t stop|must complete|finish (this|it)|keep going|until done|boulder)\b/i, weight: 3 },
+  { lane: "INTERVIEW", re: /\b(deep[- ]?interview|ouroboros|socratic|too vague|not sure what|chưa rõ|mơ hồ|cần hỏi|chưa đủ thông tin)\b/i, weight: 3 },
+  { lane: "GOAL", re: /\b(ultragoal|long[- ]?term goal|across sessions|durable goal|mục tiêu dài hạn)\b/i, weight: 3 },
+  { lane: "ARCHITECT_PLAN", re: /\b(architecture|architect|design (the|a|an) (system|architecture)|kiến trúc|thiết kế (hệ thống|kiến trúc)|plan the architecture|design the (overall|whole) (system|approach))\b/i, weight: 3 },
+  { lane: "PLAN", re: /\b(ralplan|consensus plan|plan this|design (a|the) (plan|approach)|architecture for|lên kế hoạch|kế hoạch chi tiết|plan cho|vạch (ra )?kế hoạch)\b/i, weight: 3 },
+  { lane: "RESEARCH", re: /\b(sciomc|research|investigate|literature|benchmark study|compare approaches|state of the art|nghiên cứu|khảo sát|tìm hiểu|so sánh (các )?cách|đọc tài liệu)\b/i, weight: 3 },
+  { lane: "DEEP_RESEARCH", re: /\b(deep research|deep[- ]?dive|multi[- ]?source|research (deeply|thoroughly)|nghiên cứu sâu|đào sâu|so sánh nhiều nguồn)\b/i, weight: 3 },
+  { lane: "DISCOVERY", re: /\b(explore (the )?(codebase|repo|code)|codebase scan|discover|map (the )?code|đọc (codebase|code|repo)|khám phá (codebase|code)|tìm hiểu (cấu trúc|codebase)|quét (codebase|code))\b/i, weight: 3 },
+  { lane: "BUILD_AUTO", re: /\b(autopilot|build me|create me|full auto|end[- ]?to[- ]?end|from scratch|tự động (xây|tạo)|làm giúp (tôi )?(hết|toàn bộ))\b/i, weight: 3 },
+  { lane: "BUILD_PERSIST", re: /\b(ralph|don'?t stop|must complete|finish (this|it)|keep going|until done|boulder|đừng dừng|làm cho xong)\b/i, weight: 3 },
   // RELEASE: only matches a release/deploy/publish *action* — bare 'production' alone must not hijack a feature request.
-  { lane: "RELEASE", re: /\b(release|publish|cut a (version|tag)|ship it|bump version|deploy|rollout|(deploy|ship|release|push).{0,20}production)\b/i, weight: 2 },
-  { lane: "DEBUG", re: /\b(debug|root cause|why (is|does|did).*(fail|break|crash|error)|stack ?trace|regression|flaky|\bbug\b|broken|not working|doesn'?t work|stopped working)\b/i, weight: 2 },
-  { lane: "QA", re: /\b(ultraqa|qa|make tests pass|fix the build|get to green|test (suite|coverage)|lint|typecheck)\b/i, weight: 2 },
-  { lane: "VERIFY", re: /\b(verify|prove it works|evidence|did (it|this) actually|confirm (the )?fix)\b/i, weight: 2 },
-  { lane: "MECHANICAL", re: /\b(typo|rename|comment|reformat|format|whitespace|spelling)\b/i, weight: 2 },
-  { lane: "HEAVY", re: /\b(bulk|mass|across all|every file|huge context|whole repo)\b/i, weight: 2 },
+  { lane: "RELEASE", re: /\b(release|publish|cut a (version|tag)|ship it|bump version|deploy|rollout|(deploy|ship|release|push).{0,20}production|triển khai|phát hành|release lên|push lên production)\b/i, weight: 2 },
+  { lane: "DEBUG", re: /\b(debug|root cause|why (is|does|did).*(fail|break|crash|error)|stack ?trace|regression|flaky|\bbug\b|broken|not working|doesn'?t work|stopped working|sửa lỗi|bị lỗi|tại sao (bị )?(lỗi|fail)|không chạy|không hoạt động|bug|lỗi runtime)\b/i, weight: 2 },
+  { lane: "FIX", re: /\b(fix (the|this|a) |apply the fix|implement (the|a) fix|hotfix|vá lỗi|khắc phục|chữa lỗi|fix lỗi)\b/i, weight: 2 },
+  { lane: "QA", re: /\b(ultraqa|qa|make tests pass|fix the build|get to green|test (suite|coverage)|lint|typecheck|chạy test|kiểm thử|test cho|pass (the )?test)\b/i, weight: 2 },
+  { lane: "WRITE_TESTS", re: /\b(write (unit |integration |e2e )?tests|add tests|new unit tests|viết test|viết (unit )?test|bổ sung test)\b/i, weight: 2 },
+  { lane: "VERIFY", re: /\b(verify|prove it works|evidence|did (it|this) actually|confirm (the )?fix|xác minh|kiểm chứng|chứng minh (là )?đúng|confirm)\b/i, weight: 2 },
+  { lane: "CODE_REVIEW", re: /\b(review (the |a |this )?(code|diff|pr|pull request)|code review|review changes|xem lại (code|diff)|review (code|diff))\b/i, weight: 2 },
+  { lane: "DEEP_SEARCH", re: /\b(deep search|search the web|find online|tìm kiếm (sâu|trên web)|search internet|google it)\b/i, weight: 2 },
+  { lane: "MECHANICAL", re: /\b(typo|rename|comment|reformat|format|whitespace|spelling|đổi tên|sửa (typo|chính tả)|format (lại )?code)\b/i, weight: 2 },
+  { lane: "HEAVY", re: /\b(bulk|mass|across all|every file|huge context|whole repo|hàng loạt|toàn bộ (file|repo)|xử lý (khối|lớn))\b/i, weight: 2 },
   // generic build verbs (lowest priority — only if nothing more specific hit)
-  { lane: "BUILD", re: /\b(add|implement|build|create|refactor|fix|write|update|change|wire up|integrate)\b/i, weight: 1 },
+  { lane: "BUILD", re: /\b(add|implement|build|create|refactor|fix|write|update|change|wire up|integrate|thêm|implement cho|xây dựng|tạo (mới )?(tính năng|chức năng|screen|page)|cập nhật|sửa)\b/i, weight: 1 },
 ];
 
 // Negation patterns that reduce confidence when matched alongside a lane signal
@@ -677,8 +684,11 @@ function classify(prompt) {
 const CHAINS = {
   INTERVIEW: ["PLAN", "BUILD", "VERIFY"],
   GOAL: ["PLAN", "BUILD", "VERIFY"],
+  ARCHITECT_PLAN: ["DISCOVERY", "PLAN", "BUILD", "QA", "VERIFY"],
   PLAN: ["BUILD", "QA", "VERIFY"],
   RESEARCH: ["PLAN"],
+  DEEP_RESEARCH: ["PLAN"],
+  DISCOVERY: ["ARCHITECT_PLAN", "PLAN", "BUILD"],
   BUILD: ["QA", "VERIFY"],
   BUILD_PERSIST: ["VERIFY"],
   BUILD_AUTO: ["VERIFY"],
@@ -689,6 +699,9 @@ const CHAINS = {
   RELEASE: [],
   HEAVY: ["QA", "VERIFY"],
   MECHANICAL: ["VERIFY"],
+  WRITE_TESTS: ["BUILD", "QA", "VERIFY"],
+  CODE_REVIEW: ["FIX", "VERIFY"],
+  DEEP_SEARCH: ["RESEARCH"],
 };
 
 // ---------------------------------------------------------------------------
@@ -1465,16 +1478,21 @@ function routeCmd(args) {
   if (f["model-only"]) {
     const c = classify(prompt);
     const tier = classifyComplexity(prompt);
-    const spec = safeSpawnSpec(c.lane, tier, prompt);
-    print(spec.model || c.lane);
+    const spec = safeSpawnSpec(c.canonicalLane || aliasOf(c.lane), tier, prompt);
+    print(spec.model || c.canonicalLane || c.lane);
     return;
   }
   const c = classify(prompt);
+  const canonicalLane = c.canonicalLane || aliasOf(c.lane);
+  // v9.5 (W-5): resolve execTier through the CANONICAL lane — DEBUG is an alias of
+  // DEBUG_DIAG (sonnet root-cause), so "sửa lỗi fallback năm" must route to
+  // sonnet, not haiku. Falls back to the raw lane when the canonical has no tier.
+  const effectiveLaneDef = LANES[canonicalLane] || LANES[c.lane];
   const lane = LANES[c.lane];
   const mayEdit = lane.commanderMayEdit === true; // only true where we explicitly allow it (none today)
   const tier = classifyComplexity(prompt);
   const cx = COMPLEXITY[tier];
-  const execTier = lane.execTier;
+  const execTier = effectiveLaneDef.execTier || lane.execTier;
   // Rate-limit awareness: load state, purge expired, check if execTier is limited
   const st = loadState();
   const { st: purged } = purgeExpiredRateLimits(st);
@@ -1530,6 +1548,7 @@ function routeCmd(args) {
     handoffTo: lane.handoffTo || null,
     suggestedChain: CHAINS[c.lane] || [],
     suggestedFlow: suggestFlow(c.lane, tier, prompt),
+    canonicalLane: c.canonicalLane || aliasOf(c.lane),
     confidence: c.confidence,
     ...(c.suggestion ? { suggestion: c.suggestion } : {}),
     ...(c.alternatives && c.alternatives.length ? { alternatives: c.alternatives } : {}),
@@ -1573,11 +1592,11 @@ function routeCmd(args) {
 
 // Map a lane + complexity to the best named flow playbook.
 function suggestFlow(lane, tier, prompt) {
-  if (/refactor|restructure|clean ?up/i.test(prompt || "")) return "REFACTOR";
-  if (/\b(tdd|test.?first|red.?green)\b/i.test(prompt || "")) return "FEATURE_TDD";
-  if (lane === "DEBUG" || lane === "FIX") return "BUGFIX";
+  if (/refactor|restructure|clean ?up|tái cấu trúc|tái cấu trúc lại|refactor cho/i.test(prompt || "")) return "REFACTOR";
+  if (/\b(tdd|test.?first|red.?green|tdd cho|viết test trước)\b/i.test(prompt || "")) return "FEATURE_TDD";
+  if (lane === "DEBUG" || lane === "FIX" || lane === "DEBUG_DIAG") return "BUGFIX";
   if (lane === "RELEASE") return "DEPLOY";
-  if (lane === "RESEARCH") return "RESEARCH_ONLY";
+  if (lane === "RESEARCH" || lane === "DEEP_RESEARCH" || lane === "DEEP_SEARCH") return "RESEARCH_ONLY";
   if (tier === "TRIVIAL") return null; // just do it, no flow
   return "FEATURE"; // STANDARD + COMPLEX build benefit from the FEATURE path
 }

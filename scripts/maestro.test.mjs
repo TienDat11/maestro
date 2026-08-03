@@ -80,6 +80,35 @@ describe("REQ intent, dispatch, ledger, coverage, TDD", () => {
     assert.equal(j.lane, "MECHANICAL");
   });
 
+  test("v9.5 (W-5/W-6): router reaches v6 lanes + Vietnamese", () => {
+    const cases = [
+      // [query, expectedLane]
+      ["sửa lỗi fallback năm 2026", "DEBUG"],
+      ["thêm screen admin config view-only", "BUILD"],
+      ["nghiên cứu kiến trúc retrieval", "ARCHITECT_PLAN"],
+      ["viết test cho config editor", "WRITE_TESTS"],
+      ["triển khai lên production", "RELEASE"],
+      ["tái cấu trúc module temporal_filter", "BUILD"],
+      ["review code của pull request", "CODE_REVIEW"],
+      ["tìm hiểu cấu trúc uni-guide-ai", "DISCOVERY"],
+      ["nghiên cứu sâu cách dùng LanceDB", "DEEP_RESEARCH"],
+      ["tìm kiếm trên web thông tin 2027", "DEEP_SEARCH"],
+    ];
+    for (const [q, want] of cases) {
+      const { stdout, code } = runFresh(["route", q]);
+      assert.equal(code, 0, `route "${q}" exited 0`);
+      const j = JSON.parse(stdout);
+      assert.equal(j.lane, want, `route "${q}" -> ${want} (got ${j.lane}: ${j.reason})`);
+      // canonicalLane is now always emitted (W-5)
+      assert.ok(j.canonicalLane, `route "${q}" emits canonicalLane`);
+    }
+    // DEBUG is an alias of DEBUG_DIAG → root-cause routes to sonnet (W-5/W-6)
+    const { stdout } = runFresh(["route", "sửa lỗi fallback năm 2026"]);
+    const j = JSON.parse(stdout);
+    assert.equal(j.canonicalLane, "DEBUG_DIAG", "DEBUG canonicalizes to DEBUG_DIAG");
+    assert.equal(j.execTier, "sonnet", "root-cause diagnosis routes to sonnet (DEBUG_DIAG)");
+  });
+
   test("drive FEATURE: Sonnet-commander runs judgment nodes inline; 0 Opus unless escalated", () => {
     const { stateDir } = runFresh(["drive", "start", "FEATURE"]);
     // Walk every node with --pass true and NO --escalated flag. The Sonnet
