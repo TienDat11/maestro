@@ -1,6 +1,7 @@
 # Maestro Spawn Contract (v8)
 
-> **Mandatory:** Every `Agent()` call from the Sonnet commander MUST pass `model:` matching the lane.
+> **Mandatory:** Every `Agent()` call from the Sonnet commander MUST pass `model:` matching the lane
+> OR a modern `subagent_type:` (v9.4+ API). Omitting both falls back to the main session model.
 > Omitting it falls back to the main session model and burns the commander budget.
 
 ## Contract (15 supported lanes)

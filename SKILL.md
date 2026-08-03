@@ -139,9 +139,9 @@ node maestro.mjs doctor
 | **DEEP_SEARCH** | Haiku | deep search (aibox google_search) | summary + {answer, sources[]} | `Agent(model:"haiku", …)` |
 
 > **Spawn contract is mandatory.** Every `Agent()` call from the Sonnet commander MUST pass
-> `model:` matching this column. Omitting falls back to the main session model
-> (glm-5.2) and burns the commander budget. Use `node maestro.mjs spawn --lane <LANE>`
-> to derive. Full contract: `references/spawn-contract.md`.
+> `model:` matching this column OR a modern `subagent_type:` (v9.4+ API). Omitting both
+> falls back to the main session model (glm-5.2) and burns the commander budget. Use
+> `node maestro.mjs spawn --lane <LANE>` / `spawn-hint --lane <LANE>` to derive. Full contract: `references/spawn-contract.md`.
 
 Spawn examples (modern Agent API — derive via `node maestro.mjs spawn-hint --lane <L>`):
 ```javascript
@@ -222,9 +222,9 @@ Dùng: `node maestro.mjs pattern suggest FEATURE` để lấy calibrated routing
 ## Quy tắc VÀNG
 
 ### Sonnet (Commander, MAIN session)
-- [ ] **Khi gọi Agent tool, BẮT BUỘC truyền `model: "haiku" | "sonnet" | "opus"` khớp với lane tier.**
-      Dùng `node maestro.mjs spawn --lane <LANE>` hoặc `node maestro.mjs spawn-hint --lane <LANE>` để derive.
-      KHÔNG BAO GIỜ để trống `model:` — omitting falls back to the main session model (glm-5.2) và burn commander budget.
+- [ ] **Khi gọi Agent tool, BẮT BUỘC truyền `model: "haiku" | "sonnet" | "opus"` khớp lane tier, HOẶC `subagent_type:` (modern API).**
+      Dùng `node maestro.mjs spawn --lane <LANE>` hoặc `node maestro.mjs spawn-hint --lane <LANE>` để derive (emit cả 2).
+      KHÔNG BAO GIỜ để trống cả hai — omitting falls back to the main session model (glm-5.2) và burn commander budget.
 - [ ] KHÔNG implement code — Haiku là lead executor; Sonnet commander viết plan + gate + review inline
 - [ ] Plan phải có: file cụ thể, hành vi cụ thể, test cụ thể
 - [ ] Dispatch cho executors, không làm execution work; structured-pack final answer ≤ 500 tokens
@@ -259,10 +259,12 @@ Dùng: `node maestro.mjs pattern suggest FEATURE` để lấy calibrated routing
 
 ## Model Routing (for Agent spawns)
 
-Every `Agent()` call MUST pass `model:` matching the lane. Omitting it falls back
-to the main session model (glm-5.2) and burns the commander budget. Use
-`node maestro.mjs spawn --lane <LANE>` or `node maestro.mjs spawn-hint --lane <LANE>`
-to derive the literal directive.
+Every `Agent()` call MUST pass EITHER `model:` matching the lane OR a modern
+`subagent_type:` (Explore/Plan/general-purpose/supervisor/planner — the current
+Claude Code Agent/Task API). Omitting both falls back to the main session model
+(glm-5.2) and burns the commander budget. Use `node maestro.mjs spawn --lane <LANE>`
+or `node maestro.mjs spawn-hint --lane <LANE>` to derive the literal directive
+(both `model:` + `subagent_type` are emitted for copy/paste).
 
 ### v6 lane → `model:` mapping (canonical lanes — runtime superset is larger, see `spawn-contract`; BUILD default lane is the catch-all when no specific rule hits)
 
