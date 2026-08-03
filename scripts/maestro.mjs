@@ -628,7 +628,7 @@ const ROUTING_RULES = [
   // RELEASE: only matches a release/deploy/publish *action* — bare 'production' alone must not hijack a feature request.
   { lane: "RELEASE", re: /\b(release|publish|cut a (version|tag)|ship it|bump version|deploy|rollout|(deploy|ship|release|push).{0,20}production|triển khai|phát hành|release lên|push lên production)\b/i, weight: 2 },
   { lane: "DEBUG", re: /\b(debug|root cause|why (is|does|did).*(fail|break|crash|error)|stack ?trace|regression|flaky|\bbug\b|broken|not working|doesn'?t work|stopped working|sửa lỗi|bị lỗi|tại sao (bị )?(lỗi|fail)|không chạy|không hoạt động|bug|lỗi runtime)\b/i, weight: 2 },
-  { lane: "FIX", re: /\b(fix (the|this|a) |apply the fix|implement (the|a) fix|hotfix|vá lỗi|khắc phục|chữa lỗi|fix lỗi)\b/i, weight: 2 },
+  { lane: "FIX", re: /\b(fix (the|this) |apply the fix|implement (the|a) fix|hotfix|vá lỗi|khắc phục|chữa lỗi|fix lỗi)\b/i, weight: 2 },
   { lane: "QA", re: /\b(ultraqa|qa|make tests pass|fix the build|get to green|test (suite|coverage)|lint|typecheck|chạy test|kiểm thử|test cho|pass (the )?test)\b/i, weight: 2 },
   { lane: "WRITE_TESTS", re: /\b(write (unit |integration |e2e )?tests|add tests|new unit tests|viết test|viết (unit )?test|bổ sung test)\b/i, weight: 2 },
   { lane: "VERIFY", re: /\b(verify|prove it works|evidence|did (it|this) actually|confirm (the )?fix|xác minh|kiểm chứng|chứng minh (là )?đúng|confirm)\b/i, weight: 2 },
