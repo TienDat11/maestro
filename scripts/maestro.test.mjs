@@ -42,6 +42,29 @@ function runFresh(args) {
   return { stateDir, ...runWith(stateDir, args) };
 }
 
+// v9.5 (MANDATORY spec-kit): walk a drive flow, auto-supplying a spec-kit plan at
+// the PLAN/ARCHITECT_PLAN checkpoint (it cannot be force-advanced). Other nodes
+// advance with --pass true. Returns the final card.
+function walkFlow(stateDir, opts = {}) {
+  const max = opts.max || 40;
+  let card = null;
+  for (let i = 0; i < max; i++) {
+    const status = JSON.parse(runWith(stateDir, ["drive", "status"]).stdout);
+    if (status.currentNode === null || status.complete) break;
+    const args = ["drive", "done"];
+    if (status.currentNode === "PLAN" || status.currentNode === "ARCHITECT_PLAN") {
+      const p = JSON.parse(runWith(stateDir, ["plan", "new", "walk plan"]).stdout);
+      args.push("--evidence-file", p.file);
+    } else {
+      args.push("--pass", "true");
+    }
+    if (opts.extra) args.push(...opts.extra);
+    card = JSON.parse(runWith(stateDir, args).stdout);
+    if (card.verifyFailed) break; // surface a gate failure instead of spinning
+  }
+  return card;
+}
+
 // Seed the lessons store inside an isolated STATE_DIR (never the real .omc/maestro).
 function seedLessons(stateDir, arr) {
   mkdirSync(stateDir, { recursive: true });
@@ -111,18 +134,12 @@ describe("REQ intent, dispatch, ledger, coverage, TDD", () => {
 
   test("drive FEATURE: Sonnet-commander runs judgment nodes inline; 0 Opus unless escalated", () => {
     const { stateDir } = runFresh(["drive", "start", "FEATURE"]);
-    // Walk every node with --pass true and NO --escalated flag. The Sonnet
-    // commander (glm-5.2) runs the judgment nodes (SYNTHESIS/PLAN/REVIEW_PLAN/
-    // REVIEW_CODE/LESSON_FEEDBACK) inline for free — so opusRequestsSpent stays 0
-    // across the whole clean run. This is the v6 Sonnet-MAIN invariant.
-    let r, card;
-    for (let i = 0; i < 40; i++) {
-      r = runWith(stateDir, ["drive", "done", "--pass", "true"]);
-      assert.equal(r.code, 0, `walk step ${i} non-zero`);
-      card = JSON.parse(r.stdout);
-      assert.equal(card.opusRequestsSpent, 0, `clean run stays 0 Opus at step ${i}`);
-      if (card.currentNode === null || card.complete) break;
-    }
+    // Walk every node. The Sonnet commander (glm-5.2) runs the judgment nodes
+    // (SYNTHESIS/PLAN/REVIEW_PLAN/REVIEW_CODE/LESSON_FEEDBACK) inline for free —
+    // so opusRequestsSpent stays 0 across the whole clean run. The PLAN checkpoint
+    // gets a spec-kit plan (mandatory v9.5 gate); the rest advance with --pass true.
+    const card = walkFlow(stateDir);
+    assert.ok(card, "walk produced a final card");
     assert.ok(card.complete || card.currentNode === null, "FEATURE completes");
     assert.equal(card.opusRequestsSpent, 0, "final: clean driven flow costs 0 Opus requests");
   });
@@ -135,12 +152,11 @@ describe("REQ intent, dispatch, ledger, coverage, TDD", () => {
     // SYNTHESIS -> commander escalates this ONE hard judgment call to Opus
     r = runWith(stateDir, ["drive", "done", "--pass", "true", "--escalated", "true"]);
     assert.equal(JSON.parse(r.stdout).opusRequestsSpent, 1, "one escalation = 1 Opus request");
-    // remaining nodes inline -> stays 1
-    for (let i = 0; i < 40; i++) {
-      r = runWith(stateDir, ["drive", "done", "--pass", "true"]);
-      const card = JSON.parse(r.stdout);
-      if (card.currentNode === null || card.complete) { assert.equal(card.opusRequestsSpent, 1, "final stays 1"); break; }
-    }
+    // remaining nodes (incl. PLAN, which gets a spec-kit plan) inline -> stays 1
+    const card = walkFlow(stateDir);
+    assert.ok(card, "walk produced a card");
+    assert.ok(card.currentNode === null || card.complete, "FEATURE completes after escalation");
+    assert.equal(card.opusRequestsSpent, 1, "final stays 1");
   });
 
   test("drive loop bound: FIX --pass false retries then escalates after maxRounds", () => {
@@ -151,7 +167,14 @@ describe("REQ intent, dispatch, ledger, coverage, TDD", () => {
     while (guard-- > 0) {
       const s = JSON.parse(runWith(stateDir, ["drive", "status"]).stdout);
       if (s.currentNode === "FIX") break;
-      const r = runWith(stateDir, ["drive", "done", "--pass", "true"]);
+      const args = ["drive", "done"];
+      if (s.currentNode === "PLAN" || s.currentNode === "ARCHITECT_PLAN") {
+        const p = JSON.parse(runWith(stateDir, ["plan", "new", "walk plan"]).stdout);
+        args.push("--evidence-file", p.file);
+      } else {
+        args.push("--pass", "true");
+      }
+      const r = runWith(stateDir, args);
       assert.equal(r.code, 0, "walk step non-zero");
     }
     let stat = JSON.parse(runWith(stateDir, ["drive", "status"]).stdout);
@@ -195,17 +218,10 @@ describe("REQ intent, dispatch, ledger, coverage, TDD", () => {
   test("drive all flows: completes within budget", () => {
     for (const flow of ['FEATURE_TDD', 'BUGFIX', 'REFACTOR', 'DEPLOY', 'HOTFIX', 'RESEARCH_ONLY', 'INSERT']) {
       const { stateDir } = runFresh(["drive", "start", flow]);
-      let maxSteps = 20;
-      let done = false;
-      while (maxSteps-- > 0 && !done) {
-        const r = runWith(stateDir, ["drive", "done", "--pass", "true"]);
-        assert.equal(r.code, 0, `${flow}: drive done non-zero`);
-        const card = JSON.parse(r.stdout);
-        if (card.currentNode === null || card.complete) done = true;
-      }
-      const final = runWith(stateDir, ["drive", "status"]);
-      const card = JSON.parse(final.stdout);
-      assert.ok(card.complete || card.currentNode === null, `${flow}: should complete within budget`);
+      const card = walkFlow(stateDir, { max: 30 });
+      assert.ok(card, `${flow}: walk produced a card`);
+      const final = JSON.parse(runWith(stateDir, ["drive", "status"]).stdout);
+      assert.ok(final.complete || final.currentNode === null, `${flow}: should complete within budget (currentNode=${final.currentNode})`);
     }
   });
 
@@ -1107,7 +1123,9 @@ describe("v9 plan/verify/git nodes", () => {
     assert.ok(body.includes("## Falsifiable Acceptance Tests"), "plan includes falsifiable tests section");
     assert.ok(body.includes("As a user"), "plan has a concrete user story");
     assert.ok(/npm test|pytest|test runner exits 0/.test(body), "plan has an executable acceptance gate");
-    assert.ok(/## Steps/.test(body), "plan has a steps checklist");
+    assert.ok(/## Task \d+/.test(body), "plan has numbered bite-sized tasks (spec-kit)");
+    assert.ok(/Interfaces/.test(body), "plan has Interfaces block (spec-kit)");
+    assert.ok(/Falsification/.test(body), "plan has falsification section (spec-kit)");
   });
 
   test("verify BOUNCEs a report without fresh command output (iron law)", () => {
