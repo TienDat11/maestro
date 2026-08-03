@@ -1063,6 +1063,13 @@ describe("v9 plan/verify/git nodes", () => {
     const body = readFileSync(out.file, "utf8");
     assert.ok(body.includes("Global Constraints"), "template must include Global Constraints");
     assert.ok(body.includes("Constitution Check"), "template must include Constitution GATE");
+    // W-13: plan new must NOT be a bare placeholder — user stories + falsifiable
+    // acceptance tests are generated from the prompt + routing.
+    assert.ok(body.includes("## User Stories"), "plan includes user stories section");
+    assert.ok(body.includes("## Falsifiable Acceptance Tests"), "plan includes falsifiable tests section");
+    assert.ok(body.includes("As a user"), "plan has a concrete user story");
+    assert.ok(/npm test|pytest|test runner exits 0/.test(body), "plan has an executable acceptance gate");
+    assert.ok(/## Steps/.test(body), "plan has a steps checklist");
   });
 
   test("verify BOUNCEs a report without fresh command output (iron law)", () => {

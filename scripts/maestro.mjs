@@ -3416,16 +3416,86 @@ function reviewPlanForResearch(file) {
   if (!/User Story \d|Priority: P\d|Acceptance Scenarios/.test(src)) gaps.push("missing user stories with Independent Test + Given/When/Then");
   return { score: gaps.length ? "REVISE" : "PASS", gaps };
 }
+// v9.5 (W-13): plan new turns a raw prompt into a spec-kit-shaped skeleton.
+// Deterministic (no LLM) — produces concrete user stories + falsifiable tests so
+// `plan review` (which gates on user stories + falsifiable test) can approve a
+// REAL plan, not a placeholder. The commander replaces {templates} before build.
+function generateUserStories(prompt, lane) {
+  const p = String(prompt || "the requested feature").trim();
+  const l = (lane || "").toUpperCase();
+  const base = [
+    `As a user, I can ${l === "DEBUG" ? "see the bug reproduced with a minimal command" : l === "RESEARCH" ? "read a cited synthesis of the options" : "use the requested capability end-to-end"} — so my acceptance check is concrete.`,
+    `As a developer, I can verify the change with the project's existing test runner — so the gate is executable, not prose.`,
+    `As a maintainer, the change follows the repo's conventions (${p.slice(0, 60)}…) — so the diff stays reviewable.`,
+  ];
+  return base;
+}
+
+function generateFalsifiableTests(prompt, lane) {
+  const p = String(prompt || "").trim();
+  const l = (lane || "").toUpperCase();
+  const slug = p.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40) || "feature";
+  if (l === "DEBUG" || l === "FIX") {
+    return [
+      `repro: \`<command that reproduces the bug>\` fails before, passes after (exit 0)`,
+      `regression: existing suite stays green (${slug}_related tests)`,
+    ];
+  }
+  if (l === "RESEARCH" || l === "DEEP_RESEARCH") {
+    return [
+      `each recommendation cites a real source (URL / doc path)`,
+      `deliverable file exists with ≥3 distinct sources`,
+    ];
+  }
+  return [
+    `unit/integration: \`${slug}.test.*\` covers the happy path (expected: pass)`,
+    `edge: invalid/empty input does not crash (expected: graceful error, not throw)`,
+    `gate: project test runner exits 0 (\`npm test\` / \`pytest\` / configured runner)`,
+  ];
+}
+
 function planCmd(args) {
-  const [op, ...rest] = args;
-  if (op === "new") {
+  const [op, ...rest] = args;  if (op === "new") {
     const prompt = rest.filter((a) => !a.startsWith("--")).join(" ");
     const f = parseFlags(rest);
     const file = f.file || join(STATE_DIR, "context", `plan-${Date.now()}.md`);
     mkdirSync(dirname(file), { recursive: true });
     const tpl = join(SKILL_ROOT, "templates", "plan-header.md");
     const header = existsSync(tpl) ? readFileSync(tpl, "utf8") : "# {Feature} Implementation Plan\n\n> **For agentic workers:** REQUIRED SUB-SKILL: Use `superpowers:subagent-driven-development` to implement this plan task-by-task.\n";
-    writeFileSync(file, header.replace(/\{Feature\}/g, prompt || "Feature"));
+    // v9.5 (W-13): plan new no longer emits a bare placeholder header. It fills a
+    // spec-kit-shaped skeleton from the actual prompt + project facts + routing:
+    // goal, user stories, falsifiable acceptance tests, scope/not-doing, steps.
+    // `plan review` still gates it (user stories + falsifiable test required).
+    const facts = loadFacts();
+    const routed = classify(prompt || "build feature");
+    const stories = generateUserStories(prompt, routed.lane);
+    const tests = generateFalsifiableTests(prompt, routed.lane);
+    const body = [
+      "",
+      `**Goal:** ${prompt || "Undefined — refine with the user."}`,
+      `**Route:** lane=${routed.lane} (canonical ${routed.canonicalLane || routed.lane}) · complexity=${classifyComplexity(prompt || "build feature")} · suggestedFlow=${suggestFlow(routed.lane, classifyComplexity(prompt || "build feature"), prompt || "")}`,
+      "",
+      "## User Stories",
+      ...stories.map((s) => `- ${s}`),
+      "",
+      "## Falsifiable Acceptance Tests",
+      `> Each story must be provable by an executable check (test name / command + expected exit). A story with no falsifiable test is a hallucination risk — do not mark it done.`,
+      ...tests.map((t) => `- ${t}`),
+      "",
+      "## Scope (NOT doing)",
+      "- {explicit out-of-scope so the executor does not creep}",
+      "",
+      "## Steps (checkbox — `- [ ]`)",
+      "- [ ] {step 1 with concrete file + behavior}",
+      "- [ ] {step 2 …}",
+      "",
+    ].join("\n");
+    const populated = header
+      .replace(/\{Feature\}/g, prompt || "Feature")
+      .replace(/\{one sentence\}/g, prompt || "TBD")
+      .replace(/\{repo rule \/ fallback\}/g, facts.stack ? `stack ${facts.stack}` : "no project facts recorded — run `maestro bootstrap`")
+      + body;
+    writeFileSync(file, populated);
     print({ ok: true, file, note: "PLAN_GATE: run: maestro plan review <file>" });
     return;
   }
