@@ -408,5 +408,6 @@ Maestro content is organized across 7 reference files for progressive disclosure
 | UI design pipeline | `references/ui-design-pipeline.md` |
 | Thinking frameworks | `references/thinking-frameworks.md` |
 | **Opus review-commander prompt** (fair sonnet+maestro vs opus test, full function registry, weakness hunting, RAG hard tasks) | `references/review-commander-prompt.md` |
+| **v9.5 fix report** (review report → đã fix: verify-return case/stdin, drive-done evidence gate, step-grade cap + policy, router VI, spawn preflight, knowledge floor, plan new, ghost commands, git force-branch) | `references/review-fix-report-v9.5.md` |
 
 When runtime behavior and documentation disagree, runtime (scripts/maestro.mjs) wins. Documentation mirrors tested behavior. Stale lessons or artifacts never override current user requirements or executable proof.
