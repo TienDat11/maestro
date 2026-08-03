@@ -1109,6 +1109,46 @@ describe("v9 graph + lanes", () => {
     assert.ok(lanes.includes("VISION_VERIFY"), "VISION_VERIFY lane missing");
     assert.ok(lanes.includes("DEEP_SEARCH"), "DEEP_SEARCH lane missing");
   });
+
+  // ---- v9.4: modern subagent spawn + workflow orchestration ----
+  test("spawn-hint emits modern subagent_type mapping (read-only lanes → read-only agents)", () => {
+    const { stateDir } = runFresh(["spawn-hint"]);
+    const d = JSON.parse(runWith(stateDir, ["spawn-hint", "--lane", "DISCOVERY"]).stdout);
+    assert.equal(d.subagentType, "Explore", "DISCOVERY (read-only scan) should map to Explore");
+    assert.equal(d.model, "haiku");
+    const impl = JSON.parse(runWith(stateDir, ["spawn-hint", "--lane", "IMPLEMENT"]).stdout);
+    assert.equal(impl.subagentType, "general-purpose", "IMPLEMENT (code exec) should map to general-purpose");
+    assert.ok(/FOLLOW THE PLAN EXACTLY/.test(impl.promptHint), "dispatch prompt must enforce plan adherence");
+    assert.ok(/BLOCK INSTEAD OF GUESS/.test(impl.promptHint), "dispatch prompt must enforce block-not-guess");
+    // IMPLEMENT is a real lane (was missing → spawn-hint failed)
+    assert.ok(!/must be one of/.test(JSON.stringify(impl)), "IMPLEMENT lane must resolve");
+  });
+
+  test("workflow new generates a deterministic orchestration script", () => {
+    const { stateDir } = runFresh(["workflow", "list"]);
+    const r = JSON.parse(runWith(stateDir, ["workflow", "new", "--task", "migrate components", "--mode", "pipeline", "--items", "A|B", "--name", "migrate"]).stdout);
+    assert.equal(r.ok, true);
+    assert.ok(existsSync(r.path), "workflow script must be written");
+    const script = readFileSync(r.path, "utf8");
+    assert.ok(script.includes("export const meta"), "script must declare meta");
+    assert.ok(script.includes("phase('Discover')"), "script must have phases");
+    assert.ok(script.includes("agent(") && script.includes("pipeline("), "script must orchestrate subagents");
+    assert.ok(!/Date\.now|Math\.random/.test(script), "workflow must be deterministic");
+  });
+
+  test("drive start persists node names; PreCompact reports nextAction", () => {
+    const { stateDir } = runFresh(["drive", "start", "BUGFIX"]);
+    const st = JSON.parse(readFileSync(join(stateDir, "state.json"), "utf8"));
+    const d = st.__drive;
+    assert.ok(Array.isArray(d.nodes) && d.nodes.length > 0, "drive must persist node names");
+    assert.equal(d.nodes[0], "REPRODUCE", "BUGFIX flow starts at REPRODUCE");
+    // PreCompact snapshot carries nextAction ("việc chưa làm" survives the wipe)
+    const hook = join(__dirname, "..", "hooks", "PreCompact.mjs");
+    spawnSync(process.execPath, [hook], { input: "{}", env: { ...process.env, MAESTRO_STATE_DIR: stateDir }, encoding: "utf8" });
+    const snap = JSON.parse(readFileSync(join(stateDir, "compact-snapshot.json"), "utf8"));
+    assert.ok(snap.nextAction && snap.nextAction.node, "snapshot must report the next undone node");
+    assert.equal(snap.nextAction.node, "REPRODUCE");
+  });
 });
 
 // ---- v9: LLM-output golden layer + adversarial review + SF-5 eval-assets ----
