@@ -1119,7 +1119,7 @@ describe("v9 plan/verify/git nodes", () => {
     assert.ok(body.includes("Constitution Check"), "template must include Constitution GATE");
     // W-13: plan new must NOT be a bare placeholder — user stories + falsifiable
     // acceptance tests are generated from the prompt + routing.
-    assert.ok(body.includes("## User Stories"), "plan includes user stories section");
+    assert.ok(/User Story \d+ — Priority: P\d/.test(body), "plan includes spec-kit user stories");
     assert.ok(body.includes("## Falsifiable Acceptance Tests"), "plan includes falsifiable tests section");
     assert.ok(body.includes("As a user"), "plan has a concrete user story");
     assert.ok(/npm test|pytest|test runner exits 0/.test(body), "plan has an executable acceptance gate");
