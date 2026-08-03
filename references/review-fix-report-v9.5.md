@@ -2,8 +2,20 @@
 
 **Session:** 2026-08-03 · Fix từ `maestro-review-report.md` (Opus commander review).
 **Nguồn report:** `D:\chunking\husc-admission-chat-enrollment\maestro-review-report.md`
-**Trạng thái:** 4 BLOCKER đã fix · 8 MAJOR đã fix · 8 MINOR đã fix (2 là sai claim của auditor — không phải bug).
-**Bằng chứng:** 119/119 test pass · doctor grade A · harness 3/3 golden pass · syntax OK.
+**Trạng thái:** 4 BLOCKER đã fix · 8 MAJOR đã fix · 8 MINOR đã fix (2 là sai claim của auditor — không phải bug). + **v9.5b mandatory spec-kit** (đáp ứng feedback "add 2 skills mà plan không dùng thì để làm gì").
+**Bằng chứng:** 120/120 test pass · doctor grade A · harness 3/3 golden pass · syntax OK.
+
+## v9.5b — MANDATORY spec-kit / mattpocock (plan không thể viết tay bỏ qua skills)
+
+Phát hiện từ review: Branch A không spawn PLAN node, plan làm inline tay → spec-kit/mattpocock là **opt-in**, không tham gia bài test → plan điểm ngang (4-4) dù skill "có" 2 skills này. Đã làm **bắt buộc**:
+
+| Tầng | Cơ chế |
+|---|---|
+| 1. `plan new` | Đường duy nhất sinh plan; giờ tạo cấu trúc spec-kit để `plan review` PASS: `User Story N — Priority`, `## Interfaces:`, `## Task N`, `## Falsification`, Constitution Check |
+| 2. `brief`/dispatch PLAN/ARCHITECT_PLAN | Prepend block **MANDATORY**: đọc `superpowers/writing-plans/SKILL.md` + mattpocock plan-adherence, plan chỉ qua `plan new`, gate = `plan review` PASS |
+| 3. `drive done` node PLAN | KHÔNG cho `--pass true` force — bắt buộc `--evidence-file <plan.md>` + file qua `reviewPlanForResearch` PASS; SYNTHESIS/REVIEW_PLAN loại trừ bằng node name |
+
+Test: `drive FEATURE` → walk tới PLAN → `--pass true` bị chặn ("PLAN node requires --evidence-file <plan.md> (spec-kit plan file)") → cung cấp plan từ `plan new` → advance. helper `walkFlow` trong test tự cung cấp plan ở PLAN checkpoint.
 
 ---
 
