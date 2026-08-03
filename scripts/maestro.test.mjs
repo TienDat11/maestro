@@ -1441,6 +1441,52 @@ describe("v9 semantic bash + two-axis review", () => {
     assert.match(card.errors.join(" "), /does not exist/, "missing file named");
     // still on node 0 — nothing advanced
     const st = JSON.parse(runWith(stateDir, ["drive", "status"]).stdout);
-    assert.equal(st.cursor, 0, "cursor never advanced past REPRODUCE");
+    assert.equal(st.currentNode, "REPRODUCE", "cursor never advanced past REPRODUCE");
+  });
+});
+
+describe("v9.5 review fixes (W-1 verify-return case + W-2 stdin)", () => {
+  const fakeOk = '{"status":"DONE","gate":"pass","filesTouched":[],"commandsRun":[]}';
+
+  test("W-1: gate is case-insensitive — 'PASS'/'Pass'/'green' hit the same gate as 'pass'", () => {
+    // same fake payload with 4 casings → all must be invalid (empty filesTouched + commandsRun)
+    for (const g of ["pass", "PASS", "Pass", "green"]) {
+      const r = runFresh(["verify-return", "--json", JSON.stringify({ status: "DONE", gate: g, filesTouched: [], commandsRun: [] })]);
+      const j = JSON.parse(r.stdout);
+      assert.equal(j.valid, false, `gate=${g} must NOT pass the filesTouched/commandsRun gate`);
+      assert.ok(j.errors.some(e => /filesTouched is empty/.test(e)), `gate=${g} blocked on empty filesTouched`);
+    }
+    // a genuinely valid payload still passes regardless of casing
+    const st = freshStateDir();
+    writeFileSync(join(st, "evid.txt"), "x", "utf8");
+    const good = runWith(st, ["verify-return", "--json", JSON.stringify({
+      status: "DONE", gate: "PASS", filesTouched: [join(st, "evid.txt")],
+      commandsRun: [{ cmd: "node --test", exitCode: 0, finishedAt: new Date(Date.now() + 1000).toISOString(), artifactHash: "a".repeat(32) }],
+    })]);
+    const gj = JSON.parse(good.stdout);
+    assert.equal(gj.valid, true, "valid payload with gate=PASS passes the normalized gate");
+  });
+
+  test("W-2: stdin payload is honored and distinct from no-input", () => {
+    // stdin pipe — spawn directly with input (runWith has no input option)
+    const st = freshStateDir();
+    const r1 = spawnSync(process.execPath, [join(__dirname, "maestro.mjs"), "verify-return"], {
+      input: fakeOk, env: { ...process.env, MAESTRO_STATE_DIR: st, CLAUDE_CONFIG_DIR: st }, encoding: "utf8",
+    });
+    const j1 = JSON.parse(r1.stdout);
+    assert.equal(j1.valid, false, "stdin fakeOk is still gated (empty filesTouched)");
+    assert.ok(!/no input/.test(JSON.stringify(j1.errors)), "stdin payload was consumed, not 'no input'");
+    // no input at all → distinguishable error
+    const r2 = spawnSync(process.execPath, [join(__dirname, "maestro.mjs"), "verify-return"], {
+      input: "", env: { ...process.env, MAESTRO_STATE_DIR: st, CLAUDE_CONFIG_DIR: st }, encoding: "utf8",
+    });
+    const j2 = JSON.parse(r2.stdout);
+    assert.ok(j2.errors.some(e => /no input/.test(e)), "empty stdin reports 'no input' distinctly");
+    // invalid JSON on stdin → 'invalid JSON'
+    const r3 = spawnSync(process.execPath, [join(__dirname, "maestro.mjs"), "verify-return"], {
+      input: "not json at all", env: { ...process.env, MAESTRO_STATE_DIR: st, CLAUDE_CONFIG_DIR: st }, encoding: "utf8",
+    });
+    const j3 = JSON.parse(r3.stdout);
+    assert.ok(j3.errors.some(e => /invalid JSON/.test(e)), "garbage stdin reports 'invalid JSON'");
   });
 });
