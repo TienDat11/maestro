@@ -3531,7 +3531,7 @@ function verifyCmd(args) {
 // AI-author ban is enforced in the PreToolUse hook preamble (Task 11/17).
 // ---------------------------------------------------------------------------
 function git(cwd, args) { try { const r = spawnSync("git", args, { cwd, encoding: "utf8" }); return r.status === 0 ? r.stdout.trim() : ""; } catch { return ""; } }
-function gitEnsure({ cwd = process.cwd(), name }) {
+function gitEnsure({ cwd = process.cwd(), name, forceBranch = false }) {
   const branch = git(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]);
   const rules = [];
   const branches = git(cwd, ["branch", "-a"]).split("\n").map((b) => b.trim().replace(/^\*?\s*/, ""));
@@ -3545,15 +3545,18 @@ function gitEnsure({ cwd = process.cwd(), name }) {
   let created = false, blocked = null;
   if (branch === "main" || branch === "master") {
     const status = git(cwd, ["status", "--porcelain"]);
-    if (name && status) blocked = `On ${branch} with uncommitted changes — checkout -b would carry WIP. Commit/stash first (or pass --force-branch).`;
+    // v9.5 (W-14): --force-branch now actually creates the branch even when the
+    // working tree is dirty (carries WIP onto the new branch, matching the old
+    // advisory message's promise). Without it, dirty main still blocks.
+    if (name && status && !forceBranch) blocked = `On ${branch} with uncommitted changes — checkout -b would carry WIP. Commit/stash first (or pass --force-branch).`;
     else if (name) { git(cwd, ["checkout", "-b", name]); created = true; }
     else blocked = `on ${branch} without a branch name — pass --name feat/<slug>`;
   }
-  return { branch: git(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]), created, blocked, convention, commitConvention: conventional ? "conventional" : "unknown", rules };
+  return { branch: git(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]), created, blocked, convention, commitConvention: conventional ? "conventional" : "unknown", rules, forceBranch };
 }
 function gitEnsureCmd(args) {
   const f = parseFlags(args);
-  print(gitEnsure({ cwd: f.cwd || process.cwd(), name: f.name }));
+  print(gitEnsure({ cwd: f.cwd || process.cwd(), name: f.name, forceBranch: f["force-branch"] === true || f["force-branch"] === "true" }));
 }
 
 // ---------------------------------------------------------------------------
@@ -6308,11 +6311,24 @@ function policyCmd(args) {
     return;
   }
 
-  if (op === "table" || op === "list") {
+  if (op === "table" || op === "list" || op === "optimize") {
+    // v9.5 (A-5): `policy optimize` was documented but missing. It is the Q-table
+    // integrity op: show coverage + flag unverified-flavored states. (The actual
+    // learning happens via drive done / ingest; there is no separate "optimize" pass.)
     const f = parseFlags(rest);
     const flow = (f.flow || "").toUpperCase();
     const Q = policy.Q || {};
     const filtered = flow ? Object.fromEntries(Object.entries(Q).filter(([k]) => k.startsWith(flow + "|"))) : Q;
+    if (op === "optimize") {
+      print({
+        ok: true,
+        note: "policy optimize = show Q-table coverage; learning happens automatically on drive done/abort (verified trajectories only)",
+        episodes: policy.episodes, states: Object.keys(Q).length, filteredStates: Object.keys(filtered).length,
+        wellLearned: Object.entries(Q).filter(([, v]) => v && Object.values(v).some((a) => a && a.n >= 2 && a.q > 0)).length,
+        Q: filtered,
+      });
+      return;
+    }
     print({ episodes: policy.episodes, updatedAt: policy.updatedAt, states: Object.keys(filtered).length, Q: filtered });
     return;
   }
@@ -6324,7 +6340,7 @@ function policyCmd(args) {
 
   if (op === "clear") { savePolicy({ version: 1, updatedAt: null, episodes: 0, Q: {} }); print({ ok: true, cleared: true }); return; }
 
-  print({ error: `unknown policy op '${op}'`, ops: ["suggest", "best", "ingest", "table", "reward", "clear"] });
+  print({ error: `unknown policy op '${op}'`, ops: ["suggest", "best", "ingest", "optimize", "table", "reward", "clear"] });
   process.exitCode = 2;
 }
 
@@ -6807,6 +6823,16 @@ switch (sub) {
   case "state": stateCmd(rest); break;
   case "cost": costCmd(rest); break;
   case "models": modelsCmd(rest); break;
+  // v9.5 (A-1/A-4/A-5/A-9): documented-but-missing commands now alias to the real
+  // implementation instead of `unknown subcommand`. `implement`/`tiers` are the
+  // most-requested ghosts from SKILL.md.
+  case "implement": case "tiers": {
+    const laneName = rest[0] ? String(rest[0]).toUpperCase() : "IMPLEMENT";
+    const lane = (laneName === "TIERS" || laneName === "ROLES") ? "IMPLEMENT" : (LANES[laneName] ? laneName : "IMPLEMENT");
+    print({ ok: true, note: `'${rest[0] || "implement"}' is a documented shorthand. Use the real command below.`, ...safeSpawnSpec(lane, "STANDARD", rest.filter(a => !a.startsWith("--")).join(" ") || "implementation") });
+    break;
+  }
+  case "memory": case "mem": await knowledgeCmd(["distill", ...rest]); break;
   case "cascade": cascadeCmd(rest); break;
   case "ratelimit": ratelimitCmd(rest); break;
   case "stash": stashCmd(rest); break;

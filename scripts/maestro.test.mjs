@@ -1112,6 +1112,20 @@ describe("v9 plan/verify/git nodes", () => {
       assert.ok(out.blocked && /WIP|uncommitted/i.test(out.blocked), "dirty main must block: " + JSON.stringify(out.blocked));
     } finally { rmSync(repo, { recursive: true, force: true }); }
   });
+
+  test("W-14: git ensure --force-branch creates the branch even on a dirty main tree", () => {
+    const repo = mkdtempSync(join(tmpdir(), "maestro-git3-"));
+    try {
+      spawnSync("git", ["init", "-q", "-b", "main"], { cwd: repo, encoding: "utf8" });
+      spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init", "--no-verify"], { cwd: repo, encoding: "utf8" });
+      writeFileSync(join(repo, "dirty.txt"), "x", "utf8");
+      const { stateDir } = runFresh(["git", "ensure"]);
+      const out = JSON.parse(runWith(stateDir, ["git", "ensure", "--cwd", repo, "--name", "feat/z", "--force-branch"]).stdout);
+      assert.equal(out.created, true, "--force-branch must create the branch despite dirty tree");
+      assert.equal(out.branch, "feat/z");
+      assert.equal(out.blocked, null, "no longer blocked when force-branch is passed");
+    } finally { rmSync(repo, { recursive: true, force: true }); }
+  });
 });
 
 // ---- v9 Batch 4: loop hardening + SessionStart + forced-eval (Task 11/22/23) ----
@@ -1570,5 +1584,19 @@ describe("v9.5 review fixes (W-1 verify-return case + W-2 stdin)", () => {
     assert.equal(bj.blocked, true, "blocked flag set");
     assert.ok(typeof bj.spawnHint === "string" && bj.spawnHint.startsWith("BLOCKED: "), "blocked spawn surfaces the reason (not 'BLOCKED: undefined')");
     assert.ok(!/BLOCKED: undefined/.test(bj.spawnHint), "no more 'BLOCKED: undefined'");
+  });
+
+  test("A-1/A-9/A-4/A-5: documented ghost commands now alias to real ops", () => {
+    const { stateDir } = runFresh(["implement", "add auth"]);
+    const j = JSON.parse(runWith(stateDir, ["implement", "add auth"]).stdout);
+    assert.equal(j.ok, true, "implement no longer says unknown subcommand");
+    assert.ok(j.spawnHint && j.spawnHint.startsWith("Agent("), "implement aliases to a spawn spec");
+    const t = JSON.parse(runWith(stateDir, ["tiers"]).stdout);
+    assert.equal(t.ok, true, "tiers no longer says unknown subcommand");
+    const p = JSON.parse(runWith(stateDir, ["policy", "optimize"]).stdout);
+    assert.equal(p.ok, true, "policy optimize aliases to Q-table coverage");
+    assert.ok("states" in p, "policy optimize reports states coverage");
+    const m = JSON.parse(runWith(stateDir, ["memory", "consolidate"]).stdout);
+    assert.equal(m.ok, true, "memory consolidate aliases to knowledge distill");
   });
 });
