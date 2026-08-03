@@ -1389,10 +1389,12 @@ describe("v9 semantic bash + two-axis review", () => {
 
   test("step grades: driven flow surfaces per-step scores, weakest step, and reflection", () => {
     const { stateDir } = runFresh(["drive", "start", "BUGFIX"]);
-    runWith(stateDir, ["drive", "done", "--evidence", "reproduced: crash on empty input"]);
-    runWith(stateDir, ["drive", "done", "--evidence", "root cause: missing null check"]);
+    // v9.5: prose evidence is now REJECTED by the gate (W-3) — force-advance with
+    // --pass true, which marks each step verified:false so the W-4 cap is exercised.
+    runWith(stateDir, ["drive", "done", "--pass", "true", "--evidence", "reproduced: crash on empty input"]);
+    runWith(stateDir, ["drive", "done", "--pass", "true", "--evidence", "root cause: missing null check"]);
     runWith(stateDir, ["drive", "done", "--pass", "false", "--evidence", "fix not working"]);
-    runWith(stateDir, ["drive", "done", "--evidence", "fix applied, tests pass"]);
+    runWith(stateDir, ["drive", "done", "--pass", "true", "--evidence", "fix applied, tests pass"]);
     const out = JSON.parse(runWith(stateDir, ["step", "grades"]).stdout);
     assert.equal(out.flow, "BUGFIX");
     assert.ok(out.summary.count >= 4, `graded steps recorded (got ${out.summary.count})`);
@@ -1400,9 +1402,35 @@ describe("v9 semantic bash + two-axis review", () => {
     assert.ok(out.steps.some((s) => s.result === "retry"), "retry round present in history");
     assert.ok(out.reflection, "reflection line generated for the commander");
     assert.ok(out.weakest && out.weakest.verdict, "weakest step identified");
+    // W-4: force-advanced (unverified) done steps must be capped, and the flow flagged unverified.
+    assert.ok(out.summary.unverified === true, "flow flagged unverified when done steps lack verified evidence");
+    for (const s of out.steps) {
+      if (s.result === "done" && s.verified === false) assert.ok(s.score <= 2, `unverified done step ${s.node} capped ≤2 (got ${s.score})`);
+    }
     // auto-grade persisted into the drive history entry (state.json), not just echoed
     const st = JSON.parse(readFileSync(join(stateDir, "state.json"), "utf8"));
     const hist = st.__drive.history;
     assert.ok(hist.every((h) => h.grade && typeof h.grade.score === "number"), "auto-grade attached to every history entry");
+  });
+
+  test("W-3: prose evidence cannot advance; structured evidence must validate", () => {
+    const { stateDir } = runFresh(["drive", "start", "BUGFIX"]);
+    // prose evidence → blocked (no cursor move, verifyFailed)
+    let r = runWith(stateDir, ["drive", "done", "--evidence", "looks good to me"]);
+    let card = JSON.parse(r.stdout);
+    assert.equal(card.verifyFailed, true, "prose evidence rejected");
+    assert.match(card.errors.join(" "), /structured JSON/, "error explains structured JSON requirement");
+    // structured but empty filesTouched with gate=pass → invalid
+    r = runWith(stateDir, ["drive", "done", "--evidence", '{"status":"DONE","gate":"pass","filesTouched":[],"commandsRun":[{"cmd":"node --test","exitCode":0,"finishedAt":"2026-01-01T00:00:00Z"}]}']);
+    card = JSON.parse(r.stdout);
+    assert.equal(card.verifyFailed, true, "gate=pass with empty filesTouched rejected");
+    // --evidence-file pointing at a missing file → blocked
+    r = runWith(stateDir, ["drive", "done", "--evidence-file", join(stateDir, "nope.json")]);
+    card = JSON.parse(r.stdout);
+    assert.equal(card.verifyFailed, true, "missing --evidence-file rejected");
+    assert.match(card.errors.join(" "), /does not exist/, "missing file named");
+    // still on node 0 — nothing advanced
+    const st = JSON.parse(runWith(stateDir, ["drive", "status"]).stdout);
+    assert.equal(st.cursor, 0, "cursor never advanced past REPRODUCE");
   });
 });

@@ -3184,9 +3184,9 @@ function stepCmd(args) {
       : "Reflection: all steps clean.";
     print({
       flow: d.flow || null,
-      summary: { count: r.count, avgScore: r.avgScore },
-      weakest: r.weakest ? { node: r.weakest.node, score: r.weakest.score, verdict: r.weakest.verdict, reasons: r.weakest.reasons } : null,
-      strongest: r.strongest ? { node: r.strongest.node, score: r.strongest.score, verdict: r.strongest.verdict } : null,
+      summary: { count: r.count, avgScore: r.avgScore, unverified: r.unverified },
+      weakest: r.weakest ? { node: r.weakest.node, score: r.weakest.score, verdict: r.weakest.verdict, reasons: r.weakest.reasons, verified: r.weakest.verified } : null,
+      strongest: r.strongest ? { node: r.strongest.node, score: r.strongest.score, verdict: r.strongest.verdict, verified: r.strongest.verified } : null,
       steps: r.steps,
       reflection,
     });
@@ -5105,21 +5105,50 @@ function driveCmd(args) {
     const nodes = FLOWS[d.flow].nodes;
     const node = nodes[d.cursor];
     if (!node) { print({ error: "flow already complete", ...card(d) }); return; }
-    // BLOCKING verify-return: if --evidence is valid JSON, validate shape before advancing
+    // BLOCKING verify-return (v9.5 / W-3): evidence must be structured JSON, or
+    // --evidence-file <path> pointing at an existing file. Prose evidence is REJECTED.
     let returnValidation = null;
-    if (f.evidence) {
+    if (f["evidence-file"]) {
+      const ef = resolve(CWD, f["evidence-file"]);
+      if (!existsSync(ef)) {
+        print({ ...card(d), verifyFailed: true, errors: [`--evidence-file does not exist: ${f["evidence-file"]}`],
+          advice: `Provide a real evidence file path (worker must write it first), then re-run \`drive done\`. Prose/string evidence is rejected by the v9.5 gate.` });
+        return;
+      }
+      try {
+        const j = JSON.parse(readFileSync(ef, "utf8"));
+        returnValidation = validateReturn(j, node.lane || "", { startedAt: d.startedAt, evidenceStartedAt: d.updatedAt, runId: d.runId });
+      } catch {
+        returnValidation = { valid: false, errors: [`--evidence-file is not valid JSON: ${f["evidence-file"]}`] };
+      }
+    } else if (f.evidence) {
       try {
         const parsed = JSON.parse(f.evidence);
         returnValidation = validateReturn(parsed, node.lane || "", { startedAt: d.startedAt, evidenceStartedAt: d.updatedAt, runId: d.runId });
-      } catch { /* not JSON — skip validation, treat as plain text evidence */ }
+      } catch {
+        // v9.5 (W-3): no more "treat as plain text" — prose claims cannot advance.
+        returnValidation = { valid: false, errors: ["evidence must be structured JSON (or --evidence-file <path>); prose evidence is rejected"] };
+      }
     }
-    // --pass default: true (advance). On a LOOP node, --pass false retries the round instead of advancing.
+    // v9.5 (W-3): --pass no longer defaults TRUE. Advance requires valid evidence
+    // OR an explicit `--pass true` (commander force). A bare `drive done` with no
+    // verified evidence refuses to move the cursor.
     const passRaw = f.pass;
-    const pass = passRaw === undefined ? true : (String(passRaw) === "true" || passRaw === true);
-    // Evidence is optional for ordinary checkpoints; structured evidence, when supplied, must validate.
-    if (returnValidation && !returnValidation.valid) {
+    const passExplicitTrue = passRaw !== undefined && (String(passRaw) === "true" || passRaw === true);
+    const passExplicitFalse = passRaw !== undefined && (String(passRaw) === "false" || passRaw === false);
+    const hasValidEvidence = returnValidation?.valid === true;
+    const pass = passExplicitTrue || hasValidEvidence;
+    // Evidence gate: a success claim built on invalid evidence is blocked — but a
+    // failure signal (--pass false) is never blocked (it means retry/escalate).
+    if (returnValidation && !returnValidation.valid && !passExplicitTrue && !passExplicitFalse) {
       print({ ...card(d), verifyFailed: true, errors: returnValidation.errors,
-        advice: "Worker return shape is invalid. Fix the return and re-run `drive done`." });
+        advice: "Worker return shape is invalid (or evidence was prose). Fix the return / provide structured evidence and re-run `drive done`." });
+      return;
+    }
+    // v9.5 (W-3): non-loop node, no evidence, no explicit --pass → refuse to advance.
+    if (!pass && !node.loop && !passExplicitFalse) {
+      print({ ...card(d), blockedOn: "no verified evidence",
+        advice: "Provide structured --evidence / --evidence-file (worker must prove it), or force with explicit `--pass true` (marks the step unverified)." });
       return;
     }
     if (node.loop) {
@@ -5143,7 +5172,7 @@ function driveCmd(args) {
           });
           return;
         }
-        d.history.push({ node: node.node, result: "retry", attempts: d.attempts[d.cursor], maxRounds, action: f.action || node.tier, evidence: (f.evidence || "").slice(0, 2000), nextHint: f.next || "", at: new Date().toISOString() });
+        d.history.push({ node: node.node, result: "retry", attempts: d.attempts[d.cursor], maxRounds, action: f.action || node.tier, evidence: (f.evidence || "").slice(0, 2000), nextHint: f.next || "", verified: false, at: new Date().toISOString() });
         const retryGradeRec = gradeStepEntry(d);  // v9.2 (bug #2): grade the failed round too
         // P1-3: circuit breaker check — if same signature repeats or no progress
         const breaker = checkCircuitBreaker(d, node.node);
@@ -5189,12 +5218,12 @@ function driveCmd(args) {
         return;
       }
       // pass=true on a loop node: accept the round, advance.
-      d.history.push({ node: node.node, result: "done", attempts: d.attempts[d.cursor] || 0, action: f.action || node.tier, evidence: (f.evidence || "").slice(0, 2000), nextHint: f.next || "", at: new Date().toISOString() });
+      d.history.push({ node: node.node, result: "done", attempts: d.attempts[d.cursor] || 0, action: f.action || node.tier, evidence: (f.evidence || "").slice(0, 2000), nextHint: f.next || "", verified: hasValidEvidence, at: new Date().toISOString() });
       d.nextHint = f.next || d.nextHint || "";
       // Auto-save evidence to disk for compaction survival
       saveEvidence(d.flow, d.cursor, node.node, f.evidence, true, d.attempts[d.cursor] || 0);
     } else {
-      d.history.push({ node: node.node, result: "done", action: f.action || node.tier, evidence: (f.evidence || "").slice(0, 2000), nextHint: f.next || "", at: new Date().toISOString() });
+      d.history.push({ node: node.node, result: "done", action: f.action || node.tier, evidence: (f.evidence || "").slice(0, 2000), nextHint: f.next || "", verified: hasValidEvidence, at: new Date().toISOString() });
       d.nextHint = f.next || d.nextHint || "";
       // Auto-save evidence to disk for compaction survival
       saveEvidence(d.flow, d.cursor, node.node, f.evidence, true, 0);
@@ -5815,6 +5844,14 @@ export function stepGrade(h) {
     else { score = 3; reasons.push(`done after ${a} rounds — wasteful`); }
     if (!hasEvidence) { score -= 1; reasons.push("no evidence recorded"); }
     if (h.escalated) { score -= 0.5; reasons.push("escalated"); }
+    // v9.5 (W-4): a "done" that was never VERIFIED (force-advanced via --pass true,
+    // prose evidence, or an invalid evidence gate) is not EXCELLENT material.
+    // Cap at ≤2 so fabricated flows can never earn a senior reflection score —
+    // and mark the flow unverified so `policy ingest` refuses to learn from it.
+    if (h.verified === false) {
+      score = Math.min(score, 2);
+      reasons.push("done but evidence NOT verified — capped (drive done --pass true / prose evidence)");
+    }
   } else if (res === "retry") {
     score = 2; reasons.push("round failed — needs rework");
     if (h.nextHint) reasons.push("has next-attempt hint");
@@ -5835,12 +5872,15 @@ export function stepGrade(h) {
 }
 // Grade a whole trajectory → the reflection summary (weakest/strongest step).
 export function gradeTrajectory(history) {
-  const graded = (history || []).map((h, i) => ({ index: i, node: h.node, result: h.result, ...stepGrade(h) }));
+  const graded = (history || []).map((h, i) => ({ index: i, node: h.node, result: h.result, verified: h.verified === false ? false : true, ...stepGrade(h) }));
   const n = graded.length;
   const avg = n ? graded.reduce((s, g) => s + g.score, 0) / n : 0;
   const weakest = n ? graded.reduce((w, g) => (!w || g.score < w.score ? g : w), null) : null;
   const strongest = n ? graded.reduce((w, g) => (!w || g.score > w.score ? g : w), null) : null;
-  return { count: n, avgScore: Math.round(avg * 100) / 100, weakest, strongest, steps: graded };
+  // v9.5 (W-4): any "done" step that was not verified makes the whole flow unverified
+  // → its trajectory must not be learned from (policy ingest refuses it).
+  const unverified = (history || []).some(h => h.result === "done" && h.verified === false);
+  return { count: n, avgScore: Math.round(avg * 100) / 100, weakest, strongest, steps: graded, unverified };
 }
 // Attach the grade to the history entry just pushed and persist it. Returns grade.
 function gradeStepEntry(d) {
@@ -5928,6 +5968,11 @@ function ingestDriveTrajectory(d) {
   // any done node are skipped.
   const hasDoneNode = (d.nodeStatus || []).some(s => s === "done");
   if (!d.complete && !hasDoneNode) return { folded: 0, skipped: true, reason: "no verified terminal outcome" };
+  // v9.5 (W-4): refuse to learn from a flow where any "done" step was NOT verified
+  // (force-advanced / prose evidence). Fabricated trajectories must never poison
+  // the Q-table / policy that later flows copy.
+  const unverified = (d.history || []).some(h => h.result === "done" && h.verified === false);
+  if (unverified) return { folded: 0, skipped: true, reason: "flow contains unverified done steps (fabricated/prose evidence) — not learned" };
   const policy = loadPolicy();
   const folded = updatePolicyFromTrajectory(policy, d.flow, d.history || []);
   if (folded > 0) savePolicy(policy);
@@ -6143,6 +6188,12 @@ function policyCmd(args) {
     let history = [];
     try { history = JSON.parse(f.history || "[]"); } catch { print({ error: "policy ingest --history must be valid JSON array of {node,result,attempts,action?}" }); process.exitCode = 2; return; }
     if (!Array.isArray(history)) { print({ error: "--history must be a JSON array" }); process.exitCode = 2; return; }
+    // v9.5 (W-4): never learn from a trajectory whose "done" steps are unverified.
+    const unverified = history.some(h => h.result === "done" && h.verified === false);
+    if (unverified) {
+      print({ ok: false, flow, folded: 0, skipped: true, reason: "history contains unverified done steps — refusing to poison the policy. Re-run the flow with verified evidence or mark steps verified." });
+      return;
+    }
     const folded = updatePolicyFromTrajectory(policy, flow, history);
     if (folded > 0) savePolicy(policy);
     print({ ok: true, flow, folded, episodes: policy.episodes, returns: computeTrajectoryReturns(flow, history) });
@@ -6363,11 +6414,16 @@ const LANE_RETURN_SHAPES = {
 
 function validateReturn(parsed, lane, context = {}) {
   const errors = [];
-  const status = parsed.status || parsed.result;
+  const statusRaw = parsed.status || parsed.result;
+  const status = String(statusRaw || "").trim().toUpperCase();
   if (!status) errors.push("missing status field (expected DONE|BLOCKED|FAIL)");
+  // FIX v9.5 (W-1): gate is case-insensitive + accepts "green" — workers taught
+  // "PASS"/"Pass"/"green" must hit the same filesTouched/commandsRun gate that
+  // "pass" does. Old literal `parsed.gate === "pass"` let "PASS" bypass everything.
+  const gate = String(parsed.gate ?? parsed.gateResult ?? "").trim().toLowerCase();
   if (status === "DONE") {
-    if (!parsed.gate && !parsed.gateResult) errors.push("missing gate field (expected pass|fail|not-run)");
-    if (parsed.gate === "pass" || parsed.gateResult === "pass") {
+    if (!gate) errors.push("missing gate field (expected pass|fail|not-run)");
+    if (gate === "pass" || gate === "green") {
       if (!parsed.filesTouched || (Array.isArray(parsed.filesTouched) && parsed.filesTouched.length === 0)) errors.push("gate=pass but filesTouched is empty or missing");
       if (!parsed.commandsRun || !Array.isArray(parsed.commandsRun) || parsed.commandsRun.length === 0) errors.push("gate=pass but commandsRun is empty or missing");
       if (Array.isArray(parsed.filesTouched)) for (const fp of parsed.filesTouched) {
@@ -6395,8 +6451,32 @@ function validateReturn(parsed, lane, context = {}) {
 
 function verifyReturnCmd(args) {
   const f = parseFlags(args);
+  // FIX v9.5 (W-2): stdin is now honored. Payload resolution order:
+  //   1. `--json "..."` positional value (existing)
+  //   2. a bare positional JSON arg (e.g. `verify-return '{"gate":"pass",...}'`)
+  //   3. stdin pipe (`echo '{...}' | verify-return`) — the documented usage
+  // A missing --json no longer silently parses "{}" → "missing status field"
+  // for every input. "No input" and "invalid JSON" are now distinguishable.
+  let rawJson = f.json;
+  // Positional = everything before the first `--flag` (so `--lane X` values are
+  // not mistaken for payload JSON).
+  const firstFlag = args.findIndex(a => a.startsWith("--"));
+  const positional = (firstFlag === -1 ? args : args.slice(0, firstFlag)).filter(Boolean);
+  if (rawJson === true) rawJson = positional.join(" ") || undefined;
+  if (rawJson === undefined && positional.length) rawJson = positional.join(" ");
+  let stdinText = "";
+  if (rawJson === undefined) {
+    try { stdinText = readFileSync(0, "utf8").trim(); } catch { stdinText = ""; }
+    if (stdinText) rawJson = stdinText;
+  }
+  if (rawJson === undefined || String(rawJson).trim() === "") {
+    print({ valid: false, errors: ["no input: pass JSON via --json, a positional arg, or pipe stdin"], hint: 'e.g. verify-return --json \'{"status":"DONE","gate":"pass","filesTouched":["a.ts"],"commandsRun":[{"cmd":"node --test","exitCode":0,"finishedAt":"2026-01-01T00:00:00Z"}]}\'' });
+    process.exitCode = 2;
+    return;
+  }
   let data;
-  try { data = JSON.parse(f.json || "{}"); } catch { print({ valid: false, errors: ["invalid JSON"] }); return; }
+  try { data = JSON.parse(String(rawJson)); } catch { print({ valid: false, errors: ["invalid JSON"] }); process.exitCode = 2; return; }
+  if (typeof data !== "object" || data === null || Array.isArray(data)) { print({ valid: false, errors: ["input must be a JSON object"] }); process.exitCode = 2; return; }
     const result = validateReturn(data, f.lane || "", { cli: true });
   // If --lane is provided, also check lane-specific shape
   if (f.lane && LANE_RETURN_SHAPES[f.lane.toUpperCase()]) {
