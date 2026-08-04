@@ -823,11 +823,13 @@ const FLOWS = {
 };
 
 // ---------------------------------------------------------------------------
-// SKILL_CATALOG — domain → installed skill folder names. Keys are the seven
-// domains detectDomains() can return (FE/MOBILE/BE/CLOUD/DEVOPS/INFRA/CROSS).
+// SKILL_CATALOG — domain → installed skill folder names. Keys are the eight
+// domains detectDomains() can return (FE/MOBILE/BE/CLOUD/DEVOPS/INFRA/ML/CROSS).
 // CROSS (planning/spec/review/testing/debug) applies to every task, so
 // detectDomains() always includes it. Values are skill folder names under
 // .claude/skills/ that the commander should load for that domain.
+// v9.7 (2026-08-05): user focuses 3 domains — mobile Flutter, MLOps, AI/NLP —
+// so MOBILE catalog is Flutter-first and ML domain is first-class.
 // ---------------------------------------------------------------------------
 export const SKILL_CATALOG = {
   FE: [
@@ -841,13 +843,19 @@ export const SKILL_CATALOG = {
     "theme-factory", "dataviz",
   ],
   MOBILE: [
-    "react-native-guidelines",
-    "flutter-apply-architecture-best-practices", "flutter-build-responsive-layout",
-    "flutter-add-widget-test", "flutter-add-integration-test",
+    // Flutter-first ordering (v9.7): top-5 cap means the lead skills MUST be
+    // Flutter. flutter-mobile-ops is the entrypoint that orchestrates the rest.
+    "flutter-mobile-ops",
+    "flutter-apply-architecture-best-practices", "flutter-api-master",
+    "flutter-testing-pro", "flutter-add-integration-test",
+    "flutter-build-responsive-layout", "flutter-add-widget-test",
+    "code-review-flutter", "flutter-mcp-guide",
     "flutter-setup-declarative-routing", "flutter-use-http-package",
     "flutter-fix-layout-issues", "flutter-implement-json-serialization",
-    "flutter-setup-localization", "flutter-testing-pro", "flutter-api-master",
-    "mobile-app-development",
+    "flutter-setup-localization", "flutter-runtime-debugging",
+    "flutter-release-ops", "flutter-observability-triage",
+    "flutter-monorepo-workflow", "figma-flutter-bridge",
+    "mobile-app-development", "react-native-guidelines",
   ],
   BE: [
     "backend-api", "java-spring", "go-patterns", "python-ml",
@@ -856,6 +864,11 @@ export const SKILL_CATALOG = {
   CLOUD: ["terraform-iac"],
   DEVOPS: ["terraform-iac"],
   INFRA: ["terraform-iac"],
+  // ML domain (v9.7): MLOps + AI/NLP first-class per user focus.
+  ML: [
+    "mlops-toolkit", "ai-nlp-toolkit", "python-ml",
+    "claude-api", "supabase-postgres-best-practices",
+  ],
   CROSS: [
     "superpowers-writing-plans", "superpowers-brainstorming",
     "superpowers-test-driven-development", "superpowers-systematic-debugging",
@@ -875,11 +888,14 @@ const DOMAIN_RULES = [
   { domain: "CLOUD",  re: /\b(cloud|aws|gcp|azure|cloudformation|s3|lambda|serverless|kms|iam role|bucket|ec2|cloud run|cloud function)\b/i },
   { domain: "DEVOPS", re: /\b(docker|kubernetes|k8s|ci\/cd|ci ?\/ ?cd|pipeline|jenkins|github actions|gitlab ci|deployment workflow|helm chart|argocd)\b/i },
   { domain: "INFRA",  re: /\b(terraform|infrastructure|infra\b|provisioning|pulumi|ansible|hcl\b|state file)\b/i },
+  // ML domain (v9.7): MLOps + AI/NLP. "mobile"/"flutter" still route MOBILE,
+  // so an ML+mobile prompt simply gets BOTH domains (correct).
+  { domain: "ML",     re: /\b(mlops|machine learning|ml pipeline|nlp\b|llms?\b|language model|transformers?|pytorch|tensorflow|hugging ?face|fine-?tun\w*|embeddings?|vector ?dbs?|rag\b|retrieval augmented|model training|model serving|inference|langchain|llamaindex|llama\.cpp|ollama|vllm|prompt engineering|distillation|quantiz\w+)\b/i },
 ];
 
 // detectDomains(prompt) — pure: returns array of matched domain keys. CROSS is
 // ALWAYS included (planning/review/testing apply to every task). Order is
-// deterministic: FE, MOBILE, BE, CLOUD, DEVOPS, INFRA, then CROSS last.
+// deterministic: FE, MOBILE, BE, CLOUD, DEVOPS, INFRA, ML, then CROSS last.
 export function detectDomains(prompt) {
   const text = String(prompt || "");
   const matched = [];
@@ -7245,7 +7261,9 @@ switch (sub) {
         'database': ['supabase-postgres-best-practices'],
         'terraform': ['terraform-iac'],
         'design': ['design-taste-frontend', 'frontend-design'],
-        'flutter': ['flutter-api-master'],
+        'flutter': ['flutter-mobile-ops', 'flutter-api-master', 'flutter-testing-pro'],
+        'mlops': ['mlops-toolkit', 'python-ml'],
+        'nlp': ['ai-nlp-toolkit', 'python-ml'],
         'react-native': ['react-native-guidelines'],
         'research': ['deep-search', 'hyper-search'],
         'review': ['superpowers-receiving-code-review'],
