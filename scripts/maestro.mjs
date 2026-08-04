@@ -5586,7 +5586,8 @@ function driveCmd(args) {
   }
 
   if (op === "goto") {
-    const idx = parseInt(rest[0], 10) - 1;
+    const f = parseFlags(rest);
+    const idx = parseInt(rest.find((a) => !String(a).startsWith("--")), 10) - 1;
     const nodes = FLOWS[d.flow].nodes;
     if (isNaN(idx) || idx < 0 || idx >= nodes.length) { print({ error: `goto requires a node number 1..${nodes.length}` }); process.exitCode = 2; return; }
     // FIX v9.6 (N3): goto used to jump the cursor anywhere — `goto 5` on a 0/5 flow

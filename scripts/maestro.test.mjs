@@ -53,8 +53,8 @@ function walkFlow(stateDir, opts = {}) {
     if (status.currentNode === null || status.complete) break;
     const args = ["drive", "done"];
     if (status.currentNode === "PLAN" || status.currentNode === "ARCHITECT_PLAN") {
-      const p = JSON.parse(runWith(stateDir, ["plan", "new", "walk plan"]).stdout);
-      args.push("--evidence-file", p.file);
+      // v9.6: supply a FILLED spec-kit plan (the gate now refuses plan-new skeletons)
+      args.push("--evidence-file", filledSpecKitPlanPath(stateDir));
     } else {
       args.push("--pass", "true");
     }
@@ -63,6 +63,60 @@ function walkFlow(stateDir, opts = {}) {
     if (card.verifyFailed) break; // surface a gate failure instead of spinning
   }
   return card;
+}
+
+// v9.6 (B3/MA-02/M-08): a FILLED spec-kit plan with no template residue. The v9.6
+// plan gate refuses `plan new`'s unedited skeleton (it no longer self-certifies), so
+// any flow-walk that must clear the PLAN checkpoint supplies this genuine plan
+// instead of force-advancing or feeding the placeholder template.
+const FILLED_SPEC_KIT_PLAN = `# Walk plan Implementation Plan
+
+> For agentic workers: follow each numbered task in order; run the falsification check after each.
+
+**Goal:** walk plan
+
+## Constitution Check (GATE — must pass before research/plan)
+
+- [x] Code quality standard: keep modules cohesive, typed, and lint-clean
+- [x] Testing standard: red-green required for every behavior change
+- [x] Performance requirement: p95 latency stays under 200ms
+- [x] Scale/scope: single-project change, no new runtime dependencies
+
+## Global Constraints
+
+Node LTS runtime. No new dependencies. Public API signatures stay unchanged.
+
+User Story 1 — Priority: P1
+As a user, I can use the requested capability end-to-end so my acceptance check is concrete.
+Acceptance Scenario: Given the feature is wired, when I invoke it, then the expected result returns.
+Independent Test: node --test exits 0
+
+User Story 2 — Priority: P2
+As a developer, I can verify the change with the project test runner so the gate is executable.
+Acceptance Scenario: Given the tests are present, when I run the runner, then exit code is 0.
+Independent Test: node --test exits 0
+
+## Interfaces (Consumes/Produces):
+- Consumes: the existing module entry point and its configuration
+- Produces: one tested function plus one passing test file
+
+## Scope (NOT doing)
+- No unrelated refactors, no dependency upgrades
+
+## Task 1 — CORE BEHAVIOR
+Implement the acceptance scenario of User Story 1 (test: unit test passes).
+
+## Task 2 — GATE
+Run the project test runner and confirm exit 0 (test: node --test exits 0).
+
+## Falsification (per task — the test that proves the task done)
+- Task 1: unit test passes after the change and fails when the change is reverted
+- Task 2: node --test exits 0
+`;
+function filledSpecKitPlanPath(stateDir) {
+  const p = join(stateDir, "filled-spec-kit-plan.md");
+  writeFileSync(p, FILLED_SPEC_KIT_PLAN, "utf8");
+  return p;
 }
 
 // Seed the lessons store inside an isolated STATE_DIR (never the real .omc/maestro).
@@ -169,8 +223,7 @@ describe("REQ intent, dispatch, ledger, coverage, TDD", () => {
       if (s.currentNode === "FIX") break;
       const args = ["drive", "done"];
       if (s.currentNode === "PLAN" || s.currentNode === "ARCHITECT_PLAN") {
-        const p = JSON.parse(runWith(stateDir, ["plan", "new", "walk plan"]).stdout);
-        args.push("--evidence-file", p.file);
+        args.push("--evidence-file", filledSpecKitPlanPath(stateDir));
       } else {
         args.push("--pass", "true");
       }
@@ -937,13 +990,20 @@ describe("v9 status bar + knowledge reuse", () => {
     // still at PLAN
     const st1 = JSON.parse(runWith(stateDir, ["drive", "status"]).stdout);
     assert.equal(st1.currentNode, "PLAN", "cursor stuck at PLAN without plan");
-    // a valid spec-kit plan (via plan new) passes the gate and advances
+    // v9.6 (B3/MA-02): the UNEDITED plan-new skeleton must NOT self-certify anymore.
     const p = JSON.parse(runWith(stateDir, ["plan", "new", "add admin config screen"]).stdout);
     assert.equal(p.ok, true, "plan new writes a plan");
+    const skeleton = JSON.parse(runWith(stateDir, ["plan", "review", p.file]).stdout);
+    assert.notEqual(skeleton.score, "PASS", "unedited plan-new skeleton must not PASS its own gate");
     r = runWith(stateDir, ["drive", "done", "--evidence-file", p.file]);
     card = JSON.parse(r.stdout);
-    assert.equal(card.verifyFailed, undefined, "valid plan advances without verifyFailed");
-    assert.ok(card.currentNode !== "PLAN" || card.progress !== "3/12 nodes done", "PLAN gate advanced the flow");
+    assert.equal(card.verifyFailed, true, "skeleton plan is refused at the PLAN gate");
+    assert.equal(JSON.parse(runWith(stateDir, ["drive", "status"]).stdout).currentNode, "PLAN", "still at PLAN after skeleton refusal");
+    // a FILLED spec-kit plan passes the gate and advances
+    r = runWith(stateDir, ["drive", "done", "--evidence-file", filledSpecKitPlanPath(stateDir)]);
+    card = JSON.parse(r.stdout);
+    assert.equal(card.verifyFailed, undefined, "filled plan advances without verifyFailed");
+    assert.ok(card.currentNode !== "PLAN", "PLAN gate advanced the flow");
     // plan-lane dispatch prompt (brief) demands the two skills
     const hint = runWith(stateDir, ["brief", "--lane", "ARCHITECT_PLAN", "--task", "design auth"]);
     assert.match(hint.stdout, /writing-plans|spec-kit|plan new|MANDATORY/, "plan-lane dispatch demands spec-kit skills");
