@@ -13,6 +13,21 @@ triggers:
 
 Maestro orchestrates multi-step, multi-file work: build features, fix bugs, research architectures, refactor codebases, verify outcomes. Skip for: single-file edit, chat, quick question.
 
+### Domain focus (v9.7, 2026-08-05)
+
+This operator works primarily in THREE domains. Route and load skills accordingly:
+
+| Domain | Detection | Lead skills / reference |
+|--------|-----------|--------------------------|
+| **Mobile / Flutter** | `flutter`, `dart`, `android`, `ios`, `mobile`, `widget`, `pubspec` | `flutter-dev-pro` (router) → flutter-* / dart-* skills. See `references/flutter-mobile.md`. E2E via `mobile-mcp` + `dart-mcp-server` + aibox vision. |
+| **MLOps** | `mlops`, `pipeline`, `training`, `registry`, `serving`, `wandb`, `mlflow` | `mlops-toolkit`. uv-only Python, experiment tracking, metric gates. |
+| **AI / NLP** | `nlp`, `llm`, `embedding`, `rerank`, `rag`, `fine-tune`, `inference` | `ai-nlp-toolkit`. aibox embeddings + local HF models, RAG blueprint. |
+
+The `ML` domain is first-class in `SKILL_CATALOG` and `DOMAIN_RULES` (detectDomains).
+Flutter MCP stack is WIRED: official `dart-mcp-server`, `mobile-mcp` (ADB/emulator),
+aibox vision. The official `dart-flutter@dart-flutter` plugin is installed. Everything
+reproduces on a fresh machine via `npx -y github:TienDat11/maestro` + `/maestro:setup`.
+
 ## 2. Architecture
 
 ### Tam nhin kien truc v6
@@ -413,5 +428,7 @@ Maestro content is organized across 7 reference files for progressive disclosure
 | Thinking frameworks | `references/thinking-frameworks.md` |
 | **Opus review-commander prompt** (fair sonnet+maestro vs opus test, full function registry, weakness hunting, RAG hard tasks) | `references/review-commander-prompt.md` |
 | **v9.5 fix report** (review report → đã fix: verify-return case/stdin, drive-done evidence gate, step-grade cap + policy, router VI, spawn preflight, knowledge floor, plan new, ghost commands, git force-branch) | `references/review-fix-report-v9.5.md` |
+| **Flutter / mobile playbook** (toolchain paths, dart-mcp + mobile-mcp stack, layered E2E, lane wiring, Flutter do-not rules, reproducible setup) | `references/flutter-mobile.md` |
+| **ECC integration** (cherry-picked skills/agents/commands routing map, mechanisms, anti-hallucination load rules, provenance) | `references/ecc-integration.md` |
 
 When runtime behavior and documentation disagree, runtime (scripts/maestro.mjs) wins. Documentation mirrors tested behavior. Stale lessons or artifacts never override current user requirements or executable proof.
