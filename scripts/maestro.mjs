@@ -307,8 +307,10 @@ const LANES = {
   // ---------------------------------------------------------------------------
   ARCHITECT_PLAN: {
     skill: "superpowers:writing-plans",
-    purpose: "Write plan from research + user intent. Opus in own context.",
-    execTier: "opus",
+    // FIX v9.6 (M-01): docs call this lane "Sonnet (inline)"; the runtime said opus.
+    // Opus is escalation-only in v6 — the machine contract now matches the docs.
+    purpose: "Write plan from research + user intent. Sonnet commander inline (opus only via --escalated).",
+    execTier: "sonnet",
     commanderGate: true,
     loop: false,
   },
@@ -360,22 +362,22 @@ const LANES = {
   },
   VERIFY_BATCH_GATE: {
     skill: "superpowers:verification-before-completion",
-    purpose: "Opus gate: read review pack + sensor tail, return ACCEPT / BOUNCE / ESCALATE.",
-    execTier: "opus",
+    purpose: "Sonnet commander inline gate: read review pack + sensor tail, return ACCEPT / BOUNCE / ESCALATE (opus only via --escalated).",
+    execTier: "sonnet",
     commanderGate: true,
     loop: true,
   },
   PLAN_GATE: {
     skill: "superpowers:verification-before-completion",
-    purpose: "Opus gate: read plan file, return APPROVE / REVISE / REJECT.",
-    execTier: "opus",
+    purpose: "Sonnet commander inline gate: read plan file, return APPROVE / REVISE / REJECT (opus only via --escalated).",
+    execTier: "sonnet",
     commanderGate: true,
     loop: true,
   },
   LESSON_WRITE: {
     skill: "superpowers:using-superpowers",
-    purpose: "Write lesson to lessons.json. Opus in own context.",
-    execTier: "opus",
+    purpose: "Write lesson to lessons.json. Sonnet commander inline (opus only via --escalated).",
+    execTier: "sonnet",
     commanderGate: true,
     loop: false,
   },
@@ -723,9 +725,9 @@ const FLOWS = {
     budgetNote: "SYNTHESIS and PLAN are authored in the SAME fat Opus request (4 opus-nodes = 3 paid requests). REVIEW_CODE is now SONNET — commander reviews directly. LESSON_FEEDBACK (Opus) = 3rd paid request: reads Sonnet review trace → writes lessons. FIX's 3-strike escalation may add 1 contingency request IF triggered.",
     nodes: [
       { node: "DISCOVERY",    tier: "haiku", parallel: true,  loop: false, lane: "RESEARCH", gate: "every claim cites a file:line or command output", note: "Fan out N haiku workers to map the codebase/area in parallel (1M context + native vision). Each returns a structured findings pack." },
-      { node: "SYNTHESIS",    tier: "opus",   parallel: false, loop: false, lane: "PLAN", gate: "one coherent problem statement + constraints, no contradictions", note: "MAP-REDUCE: one fat Opus request reads ALL discovery packs at once and synthesizes the problem + approach. This is the first paid Opus request." },
-      { node: "PLAN",         tier: "opus",   parallel: false, loop: false, lane: "PLAN", sharesRequestWith: "SYNTHESIS", gate: "each task = produce file Y passing test Z; every step has a falsification test", note: "Authored in the SAME Opus request as SYNTHESIS when possible (pack discovery+synthesis+plan into one call)." },
-      { node: "REVIEW_PLAN",  tier: "opus",   parallel: false, loop: true,  exitWhen: "critic finds no wrong-artifact path OR 2 rounds done", lane: "PLAN", gate: "Critic (different model, Sonnet) found no cheap way to the wrong artifact", note: "Opus reads the Sonnet-critic's findings in ONE request and accepts/revises. Loop is bounded to avoid request burn." },
+      { node: "SYNTHESIS",    tier: "sonnet",   parallel: false, loop: false, lane: "PLAN", gate: "one coherent problem statement + constraints, no contradictions", note: "MAP-REDUCE: one fat Opus request reads ALL discovery packs at once and synthesizes the problem + approach. This is the first paid Opus request." },
+      { node: "PLAN",         tier: "sonnet",   parallel: false, loop: false, lane: "PLAN", sharesRequestWith: "SYNTHESIS", gate: "each task = produce file Y passing test Z; every step has a falsification test", note: "Authored in the SAME Opus request as SYNTHESIS when possible (pack discovery+synthesis+plan into one call)." },
+      { node: "REVIEW_PLAN",  tier: "sonnet",   parallel: false, loop: true,  exitWhen: "critic finds no wrong-artifact path OR 2 rounds done", lane: "PLAN", gate: "Critic (different model, Sonnet) found no cheap way to the wrong artifact", note: "Opus reads the Sonnet-critic's findings in ONE request and accepts/revises. Loop is bounded to avoid request burn." },
       { node: "EXECUTE",      tier: "haiku", parallel: true,  loop: false, lane: "BUILD", gate: "sensors --run green; structured evidence returned", note: "Fan out haiku workers per plan task with a brief contract each. Parallel where tasks are independent." },
       { node: "SELF_CRITIQUE", tier: "haiku", parallel: false, loop: false, lane: "BUILD", inline: true, gate: "one bounded self-refine pass done; refinedDiff + residualRisks returned", note: "The SAME haiku executor critiques its own diff ONCE (Self-Refine; Madaan et al.) before Sonnet REVIEW_CODE. Zero paid cost. Runs inline with EXECUTE dispatch." },
       { node: "REVIEW_CODE",  tier: "sonnet",   parallel: false, loop: true,  exitWhen: "no blocking findings OR 2 rounds done", lane: "VERIFY", gate: "diff matches plan; no invented APIs; evidence real", note: "SONNET CODE-OWNER does MAP-REDUCE review of ALL worker diffs + gate outputs. On reject, produce structured findings per worker for Haiku to self-fix. On accept, pass the full review trace + verdict to LESSON_FEEDBACK." },
@@ -733,7 +735,7 @@ const FLOWS = {
       { node: "TEST",         tier: "sonnet", parallel: false, loop: false, lane: "QA", gate: "sensors --run / story verify green", note: "Sonnet runs the gate; if FAIL → Haiku DEBUG." },
       { node: "DEBUG",        tier: "haiku", parallel: false, loop: false, lane: "DEBUG", gate: "root cause + exact fix location identified", note: "Only entered if TEST fails. Haiku diagnoses. Hands off to FIX." },
       { node: "FIX",          tier: "haiku", parallel: false, loop: true,  exitWhen: "TEST green OR 3 attempts (then escalate to Opus architecture question)", lane: "FIX", gate: "the failing test now passes", note: "Haiku applies the diagnosed fix. Sonnet re-verifies. After 3 failed attempts, escalate to Opus for architecture judgment." },
-      { node: "LESSON_FEEDBACK", tier: "opus", parallel: false, loop: false, lane: "PLAN", gate: "lessons written to store; each finding maps to a lesson with signature for recurrence detection", note: "OPUS receives the COMPLETE REVIEW_CODE trace + verdict + all findings. Does NOT re-review code. Reads the review outcome, identifies patterns→writes lessons to lessons.json. One Opus request, final step." },
+      { node: "LESSON_FEEDBACK", tier: "sonnet", parallel: false, loop: false, lane: "PLAN", gate: "lessons written to store; each finding maps to a lesson with signature for recurrence detection", note: "OPUS receives the COMPLETE REVIEW_CODE trace + verdict + all findings. Does NOT re-review code. Reads the review outcome, identifies patterns→writes lessons to lessons.json. One Opus request, final step." },
     ],
   },
   FEATURE_TDD: {
@@ -744,16 +746,16 @@ const FLOWS = {
     budgetNote: "TDD variant of FEATURE. SYNTHESIS+PLAN share one Opus request; REVIEW_PLAN and LESSON_FEEDBACK are the other two paid Opus turns. REVIEW_CODE is now SONNET (commander reviews directly) — no Opus request burned. WRITE_TESTS is Haiku (red phase) before EXECUTE (green phase). FIX's 3-strike escalation may add 1 contingency request IF triggered.",
     nodes: [
       { node: "DISCOVERY",    tier: "haiku", parallel: true,  loop: false, lane: "RESEARCH", gate: "every claim cites a file:line or command output", note: "Map the area + the existing test net. Confirm the net is green now (refactor/characterize-style guardrail for TDD)." },
-      { node: "SYNTHESIS",    tier: "opus",   parallel: false, loop: false, lane: "PLAN", gate: "one coherent problem statement + constraints, no contradictions", note: "MAP-REDUCE: one fat Opus request reads ALL discovery packs at once and synthesizes the problem + approach. First paid Opus request." },
-      { node: "PLAN",         tier: "opus",   parallel: false, loop: false, lane: "PLAN", sharesRequestWith: "SYNTHESIS", gate: "each task = produce file Y passing test Z; every step has a falsification test; the test exists before the implementation task", note: "Authored in the SAME Opus request as SYNTHESIS. Plan orders WRITE_TESTS(red) BEFORE EXECUTE so the spec is executable before code is written." },
-      { node: "REVIEW_PLAN",  tier: "opus",   parallel: false, loop: true,  exitWhen: "critic finds no wrong-artifact path OR 2 rounds done", lane: "PLAN", gate: "Critic found no cheap way to the wrong artifact", note: "Opus reads the critic's findings in ONE request and accepts/revises." },
+      { node: "SYNTHESIS",    tier: "sonnet",   parallel: false, loop: false, lane: "PLAN", gate: "one coherent problem statement + constraints, no contradictions", note: "MAP-REDUCE: one fat Opus request reads ALL discovery packs at once and synthesizes the problem + approach. First paid Opus request." },
+      { node: "PLAN",         tier: "sonnet",   parallel: false, loop: false, lane: "PLAN", sharesRequestWith: "SYNTHESIS", gate: "each task = produce file Y passing test Z; every step has a falsification test; the test exists before the implementation task", note: "Authored in the SAME Opus request as SYNTHESIS. Plan orders WRITE_TESTS(red) BEFORE EXECUTE so the spec is executable before code is written." },
+      { node: "REVIEW_PLAN",  tier: "sonnet",   parallel: false, loop: true,  exitWhen: "critic finds no wrong-artifact path OR 2 rounds done", lane: "PLAN", gate: "Critic found no cheap way to the wrong artifact", note: "Opus reads the critic's findings in ONE request and accepts/revises." },
       { node: "WRITE_TESTS",  tier: "haiku", parallel: true,  loop: false, lane: "BUILD", gate: "tests cover acceptance criteria and FAIL against current code (red proof required)", note: "RED phase: haiku writes the tests first. Must prove red-before-green (the tests fail before EXECUTE). This is the executable spec (TiCoder)." },
       { node: "EXECUTE",      tier: "haiku", parallel: true,  loop: false, lane: "BUILD", gate: "the red tests now pass (green); sensors --run green", note: "GREEN phase: implement the minimum that turns red→green. No scope creep." },
       { node: "TEST",         tier: "sonnet", parallel: false, loop: false, lane: "QA", gate: "sensors --run / story verify green", note: "Deterministic confirmation of green." },
       { node: "REVIEW_CODE",  tier: "sonnet",   parallel: false, loop: true,  exitWhen: "no blocking findings OR 2 rounds done", lane: "VERIFY", gate: "diff matches plan; tests prove the acceptance (not just pass); evidence real", note: "SONNET CODE-OWNER reviews ALL diffs + test proofs. On accept, pass trace to LESSON_FEEDBACK." },
       { node: "DEBUG",        tier: "haiku", parallel: false, loop: false, lane: "DEBUG", gate: "root cause + exact fix location identified", note: "Only entered if TEST fails." },
       { node: "FIX",          tier: "haiku", parallel: false, loop: true,  exitWhen: "TEST green OR 3 attempts (then escalate to Opus architecture question)", lane: "FIX", gate: "the failing test now passes", note: "Haiku applies the diagnosed fix. Sonnet re-verifies. After 3 failed attempts, escalate to Opus." },
-      { node: "LESSON_FEEDBACK", tier: "opus", parallel: false, loop: false, lane: "PLAN", gate: "lessons written to store; each finding maps to a lesson with signature for recurrence detection", note: "OPUS receives the COMPLETE Sonnet REVIEW_CODE trace + verdict + all findings. Reads review outcome, identifies patterns→writes lessons to lessons.json. One Opus request, final step." },
+      { node: "LESSON_FEEDBACK", tier: "sonnet", parallel: false, loop: false, lane: "PLAN", gate: "lessons written to store; each finding maps to a lesson with signature for recurrence detection", note: "OPUS receives the COMPLETE Sonnet REVIEW_CODE trace + verdict + all findings. Reads review outcome, identifies patterns→writes lessons to lessons.json. One Opus request, final step." },
     ],
   },
   BUGFIX: {
@@ -765,7 +767,7 @@ const FLOWS = {
       { node: "DEBUG",       tier: "haiku", parallel: false, loop: false, lane: "DEBUG", gate: "root cause + exact fix location; symptom separated from cause", note: "Haiku diagnoses." },
       { node: "FIX",         tier: "haiku", parallel: false, loop: true,  exitWhen: "repro test green OR 3 attempts", lane: "FIX", gate: "the repro now passes, no new failures", note: "Haiku edits. Sonnet re-verifies. 3-strike escalation to Opus." },
       { node: "REVIEW_CODE", tier: "sonnet",   parallel: false, loop: false, lane: "VERIFY", gate: "fix addresses root cause not symptom; regression check green", note: "Sonnet code-owner reviews full diff + repro-before/after. No Opus request burned." },
-      { node: "LESSON_FEEDBACK", tier: "opus", parallel: false, loop: false, lane: "PLAN", gate: "lessons written to store; each finding maps to a lesson", note: "OPUS receives Sonnet review trace → writes lessons. One Opus request, last step." },
+      { node: "LESSON_FEEDBACK", tier: "sonnet", parallel: false, loop: false, lane: "PLAN", gate: "lessons written to store; each finding maps to a lesson", note: "OPUS receives Sonnet review trace → writes lessons. One Opus request, last step." },
     ],
   },
   REFACTOR: {
@@ -774,10 +776,10 @@ const FLOWS = {
     opusNodes: ["PLAN", "LESSON_FEEDBACK"],
     nodes: [
       { node: "CHARACTERIZE", tier: "haiku", parallel: false, loop: false, lane: "QA", gate: "a green test suite that pins CURRENT behavior exists (add characterization tests if missing)", note: "Never refactor without a behavior net first." },
-      { node: "PLAN",         tier: "opus",   parallel: false, loop: false, lane: "PLAN", gate: "ordered, individually-safe steps; each keeps tests green", note: "One Opus request, fat context (full target files + test list)." },
+      { node: "PLAN",         tier: "sonnet",   parallel: false, loop: false, lane: "PLAN", gate: "ordered, individually-safe steps; each keeps tests green", note: "One Opus request, fat context (full target files + test list)." },
       { node: "SIMPLIFY",     tier: "haiku", parallel: false, loop: true,  exitWhen: "all steps done, net green each step", lane: "BUILD", gate: "characterize net stays 100% green after EVERY step; scope stays in changed code", note: "Haiku applies the 5 simplification principles step-by-step, reverting any step that flips a test." },
       { node: "REVIEW_CODE",  tier: "sonnet",   parallel: false, loop: false, lane: "VERIFY", gate: "behavior identical; structure improved; no scope creep", note: "Sonnet code-owner reviews the whole diff + before/after test output. No Opus request." },
-      { node: "LESSON_FEEDBACK", tier: "opus", parallel: false, loop: false, lane: "PLAN", gate: "lessons written; each refactor misstep → lesson for future", note: "OPUS receives Sonnet review trace → writes lessons. One Opus request, last step." },
+      { node: "LESSON_FEEDBACK", tier: "sonnet", parallel: false, loop: false, lane: "PLAN", gate: "lessons written; each refactor misstep → lesson for future", note: "OPUS receives Sonnet review trace → writes lessons. One Opus request, last step." },
     ],
   },
   DEPLOY: {
@@ -807,7 +809,7 @@ const FLOWS = {
     opusNodes: ["SYNTHESIS"],
     nodes: [
       { node: "DISCOVERY", tier: "haiku", parallel: true,  loop: false, lane: "RESEARCH", gate: "every finding has evidence + source + confidence", note: "Fan out haiku workers across sources/angles in parallel (1M context + native vision)." },
-      { node: "SYNTHESIS", tier: "opus",   parallel: false, loop: false, lane: "RESEARCH", gate: "cited, contradiction-free synthesis with a clear answer", note: "MAP-REDUCE: one fat Opus request reads ALL discovery packs and writes the report." },
+      { node: "SYNTHESIS", tier: "sonnet",   parallel: false, loop: false, lane: "RESEARCH", gate: "cited, contradiction-free synthesis with a clear answer", note: "MAP-REDUCE: one fat Opus request reads ALL discovery packs and writes the report." },
     ],
   },
   INSERT: {
@@ -815,7 +817,7 @@ const FLOWS = {
     use: "You're inside FEATURE/BUGFIX and the user injects a new ask.",
     opusNodes: ["TRIAGE"],
     nodes: [
-      { node: "TRIAGE", tier: "opus", parallel: false, loop: false, lane: "PLAN", gate: "classified as: (a) fold into current plan, (b) queue as next flow, or (c) preempt (urgent)", note: "ONE Opus request: reads the new ask + current flow state (from `maestro state`) + open stories, decides routing. Cheap-tier executes whatever it decides. Don't lose the active flow — persist it with `state set` before preempting." },
+      { node: "TRIAGE", tier: "sonnet", parallel: false, loop: false, lane: "PLAN", gate: "classified as: (a) fold into current plan, (b) queue as next flow, or (c) preempt (urgent)", note: "ONE Opus request: reads the new ask + current flow state (from `maestro state`) + open stories, decides routing. Cheap-tier executes whatever it decides. Don't lose the active flow — persist it with `state set` before preempting." },
     ],
   },
 };
@@ -998,7 +1000,7 @@ node maestro.mjs artifact write --key discovery --file <your-output-file> --summ
 The SYNTHESIS node will read this file via the --artifacts flag. Return a COMPACT summary (5-10 lines) with the artifact path in your response — do NOT stuff everything into context.`,
   },
   SYNTHESIS: {
-    tier: "opus",
+    tier: "sonnet", // v9.6 (M-02): routine commander work runs inline on sonnet; opus only via --escalated
     prompt: `ROLE: You are the commander. Multiple discovery workers have returned findings packs. You are spending ONE expensive request — pack ALL of their outputs into this single call and reason over everything at once. Do not request more discovery unless there is a genuine, named gap.
 
 INPUT: Read the discovery artifact file(s) listed in "Available Artifacts" section. If no artifacts exist, read discovery packs from context. The file on disk is the source of truth — do NOT re-read from context window if the artifact file exists.
@@ -1024,7 +1026,7 @@ RULES:
 RETURN: {"problemStatement":"...","constraints":[{"rule":"...","source":"discovery citation"}],"contradictionsResolved":["..."],"openDecisions":["things only the user can decide"],"approach":"...","rejectedAlternatives":[{"option":"...","whyRejected":"..."}],"artifactFile":"<path to registered artifact>"}`,
   },
   PLAN: {
-    tier: "opus",
+    tier: "sonnet", // v9.6 (M-02): routine commander work runs inline on sonnet; opus only via --escalated
     prompt: `ROLE: You are a 30-year staff engineer writing an execution plan that CHEAP MODELS will implement without you in the room. The plan's quality is the single biggest lever on whether they hallucinate.
 
 INPUT: Read the synthesis artifact file listed in "Available Artifacts" section. If no artifact exists, use context. The file on disk is the source of truth.
@@ -1058,7 +1060,7 @@ Plus a "not_doing": ["..."] list — the explicit scope boundary. The "Not Doing
 RULE: no task may be vague enough that a worker would have to guess an API, path, or signature. If it would, add the exact reference inline (and it MUST appear in constraints_extracted).${LY_TRI_BLOCK}`,
   },
   REVIEW_PLAN: {
-    tier: "opus",
+    tier: "sonnet", // v9.6 (M-02): routine commander work runs inline on sonnet; opus only via --escalated
     prompt: `ROLE: You are reviewing a plan by reading a DIFFERENT model's adversarial critique of it (cross-model review kills self-review blind spots). One fat request: read the full plan + the full critic output at once.
 
 INPUT: the plan + a Sonnet critic's answer to "find the 3 cheapest ways this plan produces the WRONG artifact; name the step and the missing test for each".
@@ -1187,7 +1189,7 @@ RED-FLAG BLOCKLIST (any of these present = NO_SHIP, they are rationalizations no
 RETURN: {"decision":"SHIP|NO_SHIP","blockers":["..."],"blastRadius":"...","confirmedProduction":true|false}`,
   },
   TRIAGE: {
-    tier: "opus",
+    tier: "sonnet", // v9.6 (M-02): routine commander work — opus only via --escalated
     prompt: `ROLE: A new request arrived mid-flow. ONE Opus request decides where it goes without derailing the active flow.
 
 INPUT: the new request + current flow state (maestro state get) + open stories (maestro story list).
@@ -1309,7 +1311,7 @@ RETURN: {"status":"RELEASED|BLOCKED","steps":[{"step":"...","result":"ok|fail","
   RETURN: {"status":"PASS|FAIL","smokeResults":[{"check":"...","result":"...","evidence":"..."}],"deployedVersion":"...","rollout":{"errorRate":"advance|hold|rollback","p95":"advance|hold|rollback"},"rollbackNeeded":true|false}`,
   },
   LESSON_FEEDBACK: {
-    tier: "opus",
+    tier: "sonnet", // v9.6 (M-02): routine commander work — opus only via --escalated
     prompt: `ROLE: You are Opus, the LESSON ARCHITECT. You do NOT review code. You read the Sonnet code-owner's REVIEW_CODE trace and write structured lessons to prevent recurrence.
 
   INPUT: The Sonnet REVIEW_CODE output containing:
@@ -1370,7 +1372,7 @@ HARD RULES:
 RETURN: {"refinedDiff":"<the diff after the one pass, or null if no refinement applied>","selfFoundIssues":{"correctness":["..."],"scopeCreep":["..."],"missingTests":["..."],"readability":["..."]},"changedAfterCritique":true|false,"residualRisks":["<findings that needed scope expansion to fix, handed to REVIEW_CODE>"]}`,
   },
   PLAN_SELECT: {
-    tier: "opus",
+    tier: "sonnet", // v9.6 (M-02): routine commander work — opus only via --escalated
     prompt: `ROLE: You are the commander performing the AGGREGATION step of a Tree-of-Thoughts plan search (ToT evaluate+select; Yao et al.). K candidate plans were generated in parallel by cheaper Sonnet workers. You read ALL of them in this ONE fat request, score each, pick the winner, and graft superior sub-ideas from the runners-up. This IS the map-reduce aggregation request — do NOT spawn a follow-up Opus turn; decide now.
 
 INPUT: K candidate plans verbatim (each with its constraints_extracted, tasks, not_doing).
@@ -2200,17 +2202,32 @@ function stashCmd(args) {
 function stateCmd(args) {
   const [op, key, ...rest] = args;
   const st = loadState();
+  // FIX v9.6 (N4): control-plane state is NOT user data. `state set __drive` used
+  // to rewrite history verified:false->true and launder fabricated trajectories
+  // straight past the policy-ingest anti-fabrication guard; `state set __spawns`
+  // forged the spawn audit. Reserved keys now require explicit admin intent.
+  const RESERVED_KEYS = ["__drive", "__spawns", "__rlIngested", "__deepthink", "__breaker"];
+  const isReserved = (k) => RESERVED_KEYS.some((rk) => String(k || "") === rk || String(k || "").startsWith(rk + "."));
+  const isAdmin = process.env.MAESTRO_STATE_ADMIN === "1";
   if (op === "get") { print(key ? { [key]: st[key] ?? null } : st); return; }
   if (op === "list") { print(Object.keys(st)); return; }
-  if (op === "clear") { saveState({}); print({ ok: true, cleared: true }); return; }
+  if (op === "clear") {
+    if (!isAdmin) { print({ error: "state clear wipes ALL memory (flows, lessons, policy, audit) — refused", advice: "re-run with MAESTRO_STATE_ADMIN=1 if you truly mean it; targeted deletes: policy clear / lessons clear / etc." }); process.exitCode = 2; return; }
+    saveState({}); print({ ok: true, cleared: true }); return;
+  }
   if (op === "set") {
     if (!key) { print({ error: "set requires a key" }); process.exitCode = 2; return; }
+    if (isReserved(key) && !isAdmin) {
+      print({ error: `state set '${key}' refused — reserved control-plane key (drive state / spawn audit / ingest stamps)`,
+        advice: "This key gates the anti-fabrication layer; writing it launders unverified trajectories into the policy. If you have a legitimate admin need, re-run with MAESTRO_STATE_ADMIN=1." });
+      process.exitCode = 2; return;
+    }
     let val = rest.join(" ");
     try { val = JSON.parse(val); } catch { /* keep string */ }
     st[key] = val;
     st.__updatedAt = new Date().toISOString();
     saveState(st);
-    print({ ok: true, key, value: val });
+    print({ ok: true, key, value: val, admin: isReserved(key) ? true : undefined });
     return;
   }
   print({ error: `unknown state op '${op}'`, ops: ["get", "set", "list", "clear"] });
@@ -3413,6 +3430,16 @@ function reviewPlanForResearch(file) {
   if (!/Interfaces\s*(\([^)]*\))?:/i.test(src)) gaps.push("missing Interfaces (Consumes/Produces) block");
   if (!/Falsification:|falsif/i.test(src)) gaps.push("missing falsification test per task");
   if (/\bTBD\b|TODO|implement later|add (appropriate )?error handling|write tests for the above/i.test(src)) gaps.push("placeholder found");
+  // FIX v9.6 (B3/MA-02/M-03): the gate used to PASS `plan new`'s own UNEDITED
+  // output — its placeholder blacklist never matched the {curly}/<angle> markers
+  // the generator itself emits, so the spec-kit gate was self-certifying. A plan
+  // still carrying template residue is a skeleton, not a plan.
+  const curlyPlaceholders = (src.match(/\{[^{}\n]{3,}\}/g) || []).filter((m) => !/^\{\s*"[^"]*"\s*:/.test(m)); // ignore JSON-object lookalikes
+  if (curlyPlaceholders.length) gaps.push(`unfilled {template} placeholders remain: ${curlyPlaceholders.slice(0, 3).join(" | ")}${curlyPlaceholders.length > 3 ? ` (+${curlyPlaceholders.length - 3} more)` : ""}`);
+  const anglePlaceholders = (src.match(/<[^<>\n]{12,}>/g) || []);
+  if (anglePlaceholders.length) gaps.push(`unfilled <placeholder> markers remain: ${anglePlaceholders.slice(0, 3).join(" | ")}${anglePlaceholders.length > 3 ? ` (+${anglePlaceholders.length - 3} more)` : ""}`);
+  const constSection = src.match(/## Constitution Check[\s\S]*?(?=\n## |$)/i);
+  if (constSection && /- \[ \]/.test(constSection[0])) gaps.push("Constitution Check gate has unchecked items — fill and tick them before PLAN_GATE");
   if (!/## Task \d+/.test(src)) gaps.push("no numbered bite-sized tasks");
   if (!/Constitution Check/i.test(src)) gaps.push("missing Constitution Check GATE");
   if (!/User Story \d|Priority: P\d|Acceptance Scenarios/.test(src)) gaps.push("missing user stories with Independent Test + Given/When/Then");
@@ -4642,24 +4669,28 @@ function preflightSpawn(targetTier, taskLabel) {
   const envModel = (process.env[envKey] || "").trim();
   const tierChain = MODELS[targetTier]?.chain || [];
   const resolved = envModel || primaryModel(targetTier);
-  // v9.5 (W-9): accept the `<tier>-combo` gateway alias (e.g. haiku-combo) as a
-  // first-class match — it routes to the tier's chain but is not a literal chain
-  // member, so the old `chain.includes` blocked EVERY spawn with a useless
-  // "BLOCKED: undefined". Only exact `<tier>-combo` is accepted — no prefix games.
-  const tierAliasMatch = typeof resolved === "string" && resolved === `${targetTier.toLowerCase()}-combo`;
-  const chainMatch = tierChain.includes(resolved) || tierAliasMatch;
+  // FIX v9.6 (B5/MA-03): v9.5 "fixed" W-9 by WHITELISTING the `<tier>-combo` gateway
+  // alias as chainMatch — but the real Agent tool REJECTS that alias at spawn time
+  // ("model may not exist or you may not have access"); five real subagent spawns
+  // died behind ok:true preflights. That was a false green. The alias is now reported
+  // as UNVERIFIABLE instead of OK: the spawn is not blocked, but the spec tells the
+  // commander to omit `model:` and rely on subagent_type.
+  const aliasUnverifiable = typeof resolved === "string" && resolved === `${targetTier.toLowerCase()}-combo`;
+  const chainMatch = tierChain.includes(resolved);
   const note = chainMatch
     ? null
-    : `Resolved '${resolved}' is not in MODELS.${targetTier}.chain=[${tierChain.join(",")}] and is not a <tier>-combo alias. ` +
-      `Either set ${envKey} to a valid model (e.g. ${MODELS[targetTier]?.chain?.[0] || "a chain member"}), ` +
-      `or accept that the spawner is running on its own model (likely opus-4.8).`;
+    : aliasUnverifiable
+      ? `Resolved '${resolved}' is a gateway combo alias that preflight cannot verify and the Agent tool has rejected in this environment. Do NOT pass model:"${targetTier}" — spawn with subagent_type ONLY (omit model:).`
+      : `Resolved '${resolved}' is not in MODELS.${targetTier}.chain=[${tierChain.join(",")}]. ` +
+        `Either set ${envKey} to a valid model (e.g. ${MODELS[targetTier]?.chain?.[0] || "a chain member"}), ` +
+        `or accept that the spawner is running on its own model (likely opus-4.8).`;
   const result = {
     targetTier,
     envKey,
     envValue: envModel || "(unset)",
     resolvedModel: resolved,
     chainMatch,
-    tierAliasMatch: tierAliasMatch || false,
+    aliasUnverifiable: aliasUnverifiable || false,
     taskLabel: taskLabel || null,
     ok: chainMatch,
     // v9.5 (W-9): the human-readable note is now part of the result, so callers
@@ -4690,6 +4721,21 @@ function safeSpawnSpec(laneName, complexity, reason) {
   const liveModel = tierModelLabel(out.agentModel, purged);
   // preflight: echo the resolved model BEFORE spawning — catches misrouted spawns
   const pre = preflightSpawn(out.agentModel, `safeSpawnSpec:${laneName}:${complexity}`);
+  if (!pre.ok && pre.aliasUnverifiable) {
+    // v9.6 (B5/MA-03): combo alias — NOT blocked, but the honest directive is to
+    // spawn with subagent_type only. A blocked spec here would regress W-9 (every
+    // spawn dead); a green spec would repeat the false-green that killed 5 spawns.
+    return {
+      ...out,
+      model: out.agentModel,
+      resolvedModel: liveModel,
+      spawnHint: `Agent(subagent_type:"${subagentTypeForLane(laneName)}", prompt:<node prompt>)  // OMIT model: — ${pre.note}`,
+      modelOmitRecommended: true,
+      forbidOmit: false,
+      preflight: pre,
+      resolvedEcho: `preflight UNVERIFIABLE: '${out.agentModel}' resolves to combo alias '${liveModel}' — Agent tool rejects the alias; use subagent_type only`,
+    };
+  }
   if (!pre.ok) {
     return {
       ...out,
@@ -4868,14 +4914,26 @@ function spawnHintCmd(args) {
   const model = def.execTier;
   const subagentType = subagentTypeForLane(lane);
   const task = f.task || "<describe the task>";
+  const promptBody = dispatchPromptForLane(lane, task, { files: f.files, accept: f.accept, notdoing: f.notdoing });
+  // FIX v9.6 (B5/MA-03): consult preflight — when the tier resolves to a combo
+  // alias the Agent tool rejects, the copy-paste must OMIT model: (false-green
+  // model: directives killed real spawns before this).
+  const pre = preflightSpawn(model, `spawnHint:${lane}`);
+  const omitModel = !pre.ok && pre.aliasUnverifiable;
   const out = {
     lane,
     model,
     subagentType,
-    forbidOmit: true,
-    copyPaste: `Agent(\n  subagent_type: "${subagentType}",\n  model:         "${model}",\n  prompt:        \`${dispatchPromptForLane(lane, task, { files: f.files, accept: f.accept, notdoing: f.notdoing })}\`\n)`,
-    promptHint: dispatchPromptForLane(lane, task, { files: f.files, accept: f.accept, notdoing: f.notdoing }),
-    spawnContract: "SPAWN CONTRACT (DO NOT FORGET):\n  Lane:     " + lane + "\n  model:    \"" + model + "\"   <- required, MUST match the contract\n  subagent_type: \"" + subagentType + "\"   <- modern Agent API\n  verify:   node maestro.mjs spawn --lane " + lane + " returns the same model",
+    forbidOmit: !omitModel,
+    modelOmitRecommended: omitModel || undefined,
+    copyPaste: omitModel
+      ? `Agent(\n  subagent_type: "${subagentType}",\n  // model: OMITTED — ${model} resolves to '${pre.envValue}' which the Agent tool rejects here\n  prompt:        \`${promptBody}\`\n)`
+      : `Agent(\n  subagent_type: "${subagentType}",\n  model:         "${model}",\n  prompt:        \`${promptBody}\`\n)`,
+    promptHint: promptBody,
+    spawnContract: "SPAWN CONTRACT (DO NOT FORGET):\n  Lane:     " + lane + (omitModel
+      ? "\n  model:    OMIT (combo alias '" + pre.envValue + "' is rejected by the Agent tool — subagent_type carries the contract)"
+      : "\n  model:    \"" + model + "\"   <- required, MUST match the contract") + "\n  subagent_type: \"" + subagentType + "\"   <- modern Agent API\n  verify:   node maestro.mjs spawn --lane " + lane + " returns the same model",
+    preflight: { ok: pre.ok, aliasUnverifiable: pre.aliasUnverifiable, note: pre.note },
     verifyCommand: `node maestro.mjs spawn --lane ${lane}`,
     briefCommand: `node maestro.mjs brief --lane ${lane} --task "${task}"`,
   };
@@ -5366,6 +5424,20 @@ function driveCmd(args) {
       hasValidEvidence = true;
       pass = true;
     }
+    // FIX v9.6 (N1): `--pass false` on a NON-loop node used to fall through to the
+    // done/advance path — it even slipped past the "mandatory" spec-kit PLAN gate,
+    // because all three guards above carried `!passExplicitFalse` and the comment
+    // declared failure signals "never blocked". On loop nodes pass=false means
+    // retry (handled below); on non-loop nodes it is a BLOCK, never a done.
+    if (passExplicitFalse && !node.loop) {
+      d.history.push({ node: node.node, result: "failed", action: f.action || node.tier, evidence: (f.evidence || "").slice(0, 2000), verified: false, at: new Date().toISOString() });
+      d.updatedAt = new Date().toISOString();
+      saveState(st);
+      const failGradeRec = gradeStepEntry(d);
+      print({ ...card(d), stepGradeRec: failGradeRec, failedNode: node.node,
+        advice: "A failure signal never advances a non-loop node. Fix the problem and provide verified evidence (`drive done --evidence <structured JSON>`), or block explicitly (`drive block --need \"...\"`)." });
+      return;
+    }
     if (node.loop) {
       d.attempts = d.attempts || {};
       d.attempts[d.cursor] = d.attempts[d.cursor] || 0;
@@ -5517,9 +5589,28 @@ function driveCmd(args) {
     const idx = parseInt(rest[0], 10) - 1;
     const nodes = FLOWS[d.flow].nodes;
     if (isNaN(idx) || idx < 0 || idx >= nodes.length) { print({ error: `goto requires a node number 1..${nodes.length}` }); process.exitCode = 2; return; }
+    // FIX v9.6 (N3): goto used to jump the cursor anywhere — `goto 5` on a 0/5 flow
+    // "completed" the flow with 4 gates never executed and the skipped trajectory
+    // still fed the Q-table. Forward jumps past the first non-done node are refused;
+    // backward jumps (rework) stay allowed.
+    const firstNotDone = (d.nodeStatus || []).findIndex((s) => s !== "done");
+    const ackSkip = f["skip-ack"] === true || f["skip-ack"] === "true";
+    if (idx > d.cursor && firstNotDone !== -1 && idx > firstNotDone && !ackSkip) {
+      print({ ...card(d), refused: true,
+        error: `goto ${idx + 1} would skip unfinished gate nodes (${d.nodeStatus.map((s, i) => s === "done" ? null : `${i + 1}.${nodes[i].node}`).filter(Boolean).join(", ")})`,
+        advice: "Complete or explicitly block each gate first. If you consciously accept the residual risk of skipping gates, re-run with --skip-ack (skipped nodes are recorded as 'skipped' and the flow is flagged unverified — policy will not learn from it)." });
+      return;
+    }
     if (d.nodeStatus[d.cursor] === "active") d.nodeStatus[d.cursor] = "pending";
+    // mark jumped-over nodes as skipped (only reachable with --skip-ack)
+    if (idx > d.cursor) for (let i = d.cursor; i < idx; i++) {
+      if (d.nodeStatus[i] !== "done") {
+        d.nodeStatus[i] = "skipped";
+        d.history.push({ node: nodes[i].node, result: "skipped", verified: false, at: new Date().toISOString() });
+      }
+    }
     d.cursor = idx;
-    d.nodeStatus[idx] = "active";
+    d.nodeStatus[idx] = d.nodeStatus[idx] === "done" ? "done" : "active";
     d.complete = false;
     d.updatedAt = new Date().toISOString();
     saveState(st);
@@ -6183,6 +6274,11 @@ function ingestDriveTrajectory(d) {
   // any done node are skipped.
   const hasDoneNode = (d.nodeStatus || []).some(s => s === "done");
   if (!d.complete && !hasDoneNode) return { folded: 0, skipped: true, reason: "no verified terminal outcome" };
+  // v9.6 (N3): a flow advanced via `goto --skip-ack` carries "skipped" gate nodes —
+  // its trajectory is incomplete by construction and must never seed the Q-table.
+  if ((d.nodeStatus || []).some(s => s === "skipped") || (d.history || []).some(h => h.result === "skipped")) {
+    return { folded: 0, skipped: true, reason: "flow contains skipped gate nodes — not learned" };
+  }
   // v9.5 (W-4): refuse to learn from a flow where any "done" step was NOT verified
   // (force-advanced / prose evidence). Fabricated trajectories must never poison
   // the Q-table / policy that later flows copy.
@@ -6645,12 +6741,23 @@ function validateReturn(parsed, lane, context = {}) {
   const statusRaw = parsed.status || parsed.result;
   const status = String(statusRaw || "").trim().toUpperCase();
   if (!status) errors.push("missing status field (expected DONE|BLOCKED|FAIL)");
+  // FIX v9.6 (B1/MA-01/M-04/EVAL-01): status whitelist is DEFAULT-DENY. Previously
+  // every evidence check lived inside `if (status === "DONE")`, so ANY other status
+  // string ("pass", "banana", "ok") produced zero errors -> valid:true -> drive nodes
+  // advanced as VERIFIED and polluted the Q-table. Unknown statuses are invalid.
+  else if (status !== "DONE" && status !== "BLOCKED" && status !== "FAIL") {
+    errors.push(`unknown status "${statusRaw}" — the contract allows exactly DONE|BLOCKED|FAIL (a success claim is {"status":"DONE","gate":"pass",...}; a bare "pass"/"done-ish" string is not evidence)`);
+  }
   // FIX v9.5 (W-1): gate is case-insensitive + accepts "green" — workers taught
   // "PASS"/"Pass"/"green" must hit the same filesTouched/commandsRun gate that
   // "pass" does. Old literal `parsed.gate === "pass"` let "PASS" bypass everything.
   const gate = String(parsed.gate ?? parsed.gateResult ?? "").trim().toLowerCase();
   if (status === "DONE") {
     if (!gate) errors.push("missing gate field (expected pass|fail|not-run)");
+    // FIX v9.6 (N2): a DONE claim WITH a failing/not-run gate used to validate as
+    // true (evidence checks only ran for pass/green) and advanced the node as
+    // VERIFIED EXCELLENT. A failing gate is a FAIL outcome, never DONE evidence.
+    else if (gate !== "pass" && gate !== "green") errors.push(`DONE claim requires gate=pass|green evidence; gate="${gate}" is a FAIL outcome — report {"status":"FAIL"} instead`);
     if (gate === "pass" || gate === "green") {
       if (!parsed.filesTouched || (Array.isArray(parsed.filesTouched) && parsed.filesTouched.length === 0)) errors.push("gate=pass but filesTouched is empty or missing");
       if (!parsed.commandsRun || !Array.isArray(parsed.commandsRun) || parsed.commandsRun.length === 0) errors.push("gate=pass but commandsRun is empty or missing");
@@ -6661,7 +6768,11 @@ function validateReturn(parsed, lane, context = {}) {
       if (Array.isArray(parsed.commandsRun)) for (const c of parsed.commandsRun) {
         if (!c || typeof c !== "object" || typeof c.cmd !== "string") { errors.push("commandsRun contains unstructured record"); continue; }
         const cmd = c.cmd.trim();
-        if (!/^(?:npm\s+(?:test|run\s+[\w:-]+)|node(?:\.exe)?\s+(?:--test|[^;&|]*\.(?:mjs|js)))(?:\s|$)/i.test(cmd)) errors.push(`commandsRun command identity not allowed: ${cmd}`);
+        // FIX v9.6 (B2/MA-04): identity check now reuses SAFE_VERIFY_PREFIXES /
+        // isSafeVerifyCommand (pytest, go test, cargo test, make test, vitest, ...)
+        // instead of the old npm/node-only regex that REJECTED legitimate Python
+        // evidence and pushed Python repos toward the --pass-true bypass.
+        if (!isSafeVerifyCommand(cmd)) errors.push(`commandsRun command identity not allowed: ${cmd} (safe prefixes: ${SAFE_VERIFY_PREFIXES.join(", ")})`);
         if (typeof c.exitCode !== "number" || c.exitCode !== 0) errors.push(`commandsRun exitCode must be numeric 0: ${cmd}`);
         const finished = Date.parse(c.finishedAt || "");
         if (!Number.isFinite(finished)) errors.push(`commandsRun finishedAt missing or invalid: ${cmd}`);
