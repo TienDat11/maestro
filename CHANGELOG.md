@@ -1,5 +1,52 @@
 # Changelog
 
+## v9.8 (2026-08-05) — Full ECC adoption: superpowers & OMC replaced, team-skills git mining
+
+### superpowers / OMC → ECC (affaan-m/ECC) — complete replacement
+- Every `LANES[*].skill` field in `scripts/maestro.mjs` now maps to ECC skills:
+  `council` (INTERVIEW), `blueprint` (+`plan-orchestrate`) (PLAN/ARCHITECT_PLAN/GOAL/BUILD_AUTO),
+  `deep-research`+`research-ops` (RESEARCH/DEEP_RESEARCH), `team-agent-orchestration` (BUILD),
+  `dynamic-workflow-mode` (HEAVY/IMPLEMENT), `tdd-workflow` (BUILD_PERSIST/QA/FIX/WRITE_TESTS),
+  `verification-loop` (VERIFY/RELEASE/PLAN_GATE/VERIFY_BATCH_GATE), `agent-introspection-debugging`
+  (DEBUG/DEBUG_DIAG), `continuous-learning-v2` (LESSON_WRITE), CODE_REVIEW → ECC commands
+  `/code-review`+`/review-pr` (Flutter: `flutter-dart-code-review`).
+- `SKILL_CATALOG.CROSS` swapped to 10 ECC workflow skills (blueprint, plan-orchestrate, council,
+  tdd-workflow, agent-introspection-debugging, verification-loop, team-agent-orchestration,
+  dynamic-workflow-mode, skill-scout, strategic-compact).
+- Plan-lane `dispatchPromptForLane` MANDATORY block now loads `blueprint/SKILL.md` +
+  `plan-orchestrate/SKILL.md` (was superpowers/writing-plans + mattpocock branding dropped;
+  plan-adherence RULES kept).
+- `skill` audit subcommand now checks the 12 ECC core workflow skills (was OMC skill set).
+- 13 superpowers-*/omc-* skill dirs moved to `~/.claude/skills/.deprecated-20260805/` (reversible).
+- `discovery/*.md` legacy design docs got SUPERSEDED banners.
+
+### New ECC assets installed (16 skills + 29 commands)
+- Skills: council, blueprint, plan-orchestrate, plan-canvas, dynamic-workflow-mode,
+  team-agent-orchestration, agent-introspection-debugging, deep-research, ecc-guide,
+  continuous-learning-v2, skill-scout, unified-memory, strategic-compact, dmux-workflows,
+  inherit-legacy-style, research-ops.
+- Commands: skill-create, skill-health, evolve, learn, plan-canvas, update-codemaps, instinct-*,
+  code-review, pr, project-init, orch-* (6), multi-* (5), prp-* (4), flutter-build, flutter-review.
+- Files-only; NO ECC hooks installed (maestro hooks remain the only global hooks).
+
+### team-skills — git-history mining → project-level senior-pattern skills
+- `node maestro.mjs team-skills mine --repo <path> [--commits 200] [--json]` — deterministic
+  mining: per-author stats, `seniorScore = 45·norm(commits) + 35·norm(distinctFiles) +
+  20·norm(mergesAuthored)`, commit conventions, co-change pairs, hot files, PR/merge style guess.
+  Emits `{ok, reportPath, briefPath, report}`; artifacts in `<STATE_DIR>/team-skills/`.
+- `team-skills validate --file <SKILL.md>` — guardrail gate (slug name, "Use when" description);
+  `team-skills list` — existing reports.
+- `commands/team-skills.md` (`/maestro:team-skills`) + `references/team-skills.md` (playbook).
+- Brief directs a subagent to author `<repo>/.claude/skills/<slug>-senior-patterns/SKILL.md`
+  under ECC `/skill-create` guardrails, grounded in senior diffs + `inherit-legacy-style`.
+- Tests: `scripts/team-skills.test.mjs` 13/13 (incl. temp-repo integration test).
+
+### Verification
+- maestro 128/128 tests pass; team-skills 13/13; `doctor` MAESTRO READY; routes ECC-correct.
+- Independent supervisor review: PASS_WITH_FIXES — 6 findings fixed (skill-subcommand ECC audit,
+  discovery banners, docs-vs-CLI contract, skill-scout type, legacy residual cleanup).
+- E2E: `team-skills mine` on maestro repo (60 commits) live-verified.
+
 ## v9.7 (2026-08-05) — Flutter/mobile + MLOps + AI/NLP focus, ECC integration, one-command packaging
 
 ### Domain focus
