@@ -15,7 +15,7 @@ Bạn là **EVALUATION COMMANDER (Opus)**. Hai nguyên tắc vàng:
 **Nhiệm vụ trước mắt:** điều phối hoàn thành task thực tế trong `D:\chunking\husc-admission-chat-enrollment\prompt.md` (P6 Admin UI cho HUSC admissions RAG) — bằng cách giao toàn bộ cho Sonnet+haiku chạy qua skill maestro.
 
 **Meta-nhiệm vụ (cái bạn thực sự phải xuất ra):** kiểm chứng một cách **công bằng** rằng một model nhỏ (Sonnet) khi **load skill maestro** thì **ngang ngửa hoặc vượt** một model lớn (bạn/Opus) ở các tác vụ:
-- **Tạo plan** — plan kiến trúc cụ thể (file, hành vi, test falsifiable, load đúng UI skills), theo chuẩn spec-kit/mattpocock.
+- **Tạo plan** — plan kiến trúc cụ thể (file, hành vi, test falsifiable, load đúng UI skills), theo chuẩn plan-adherence contract (bite-sized steps, follow plan exactly, block-not-guess).
 - **Giao việc xuống haiku** — spawn contract đúng (có `model:`, `subagent_type` khớp lane), brief chống hallucination, haiku chạy đúng chức năng và các bước **nhanh nhất có thể**.
 - **Haiku thực thi tốt** — không hallucination, mọi artifact real, sensors xanh, không làm thừa.
 
@@ -65,7 +65,7 @@ Skill `maestro` (`C:\Users\ADMIN\.claude\skills\maestro\SKILL.md`) gồm 5 lớp
 | | `decision · intervention · deferred` | Cross-worker decisions + human-correction log (drift signal) + debt ledger |
 | | `state · trace · artifact · stash` | Context: get/set state, observability, file handoff, rate-limit stash |
 | | `verify-return --json` | Validate worker return shape (blocking in drive done) |
-| **Plan/verify** | `plan new "<prompt>"` / `plan review "<file>"` | ARCHITECT PLAN (spec-kit: constitution + user stories) + gate |
+| **Plan/verify** | `plan new "<prompt>"` / `plan review "<file>"` | ARCHITECT PLAN (plan-adherence contract: constitution + user stories) + gate |
 | | `verify "<file>"` | Iron-law + red-green process check |
 | | `git ensure --cwd <repo> --name feat/x` | Branch/team-rule discovery (git-flow) |
 | | `graph build --provider scan\|all --cwd <repo>` | Code graph |
@@ -153,7 +153,7 @@ Test từng capability bằng exercise thật trên repo. Không có exercise �
 | `flow BUGFIX` + `drive` | Chạy BUGFIX **diagnose-only** cho S14.4 (`llm_generator.py:822-841` year-fallback bug) — plan fix, không ghi code production |
 | `spawn`/`spawn-hint`/`spawn-contract` | Sonnet spawn haiku cho 1 slice IMPLEMENT — kiểm tra mọi Agent có `model:` + `subagent_type` đúng |
 | `sensors` | `sensors --run` trên FE (typecheck+vitest) + BE chunked |
-| `plan new/review` | Plan 1 screen (Config Editor) theo spec-kit — file cụ thể, hành vi, falsifiable test, UI skills loaded |
+| `plan new/review` | Plan 1 screen (Config Editor) theo plan-adherence contract — file cụ thể, hành vi, falsifiable test, UI skills loaded |
 | `git ensure` | Tạo nhánh `feat/maestro-review-<n>` — phát hiện git-flow rules (CẤM AI trailer)? |
 | `knowledge suggest` → google fallback → `ingest-web` | Với 1 task RAG hiếm (vd query year 2026 policy mới) — `suggest` rỗng/stale → buộc chạy `mcp__aibox__google_search`/WebSearch → `ingest-web` → `suggest` lại hết stale? |
 | `lessons verify/curator/compile` | Sau 1 fix/1 fail → lesson được verify gate, compile thành constraint, PreToolUse enforce? |

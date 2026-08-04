@@ -32,7 +32,7 @@
 > Review/gate lanes use `supervisor` (code reviewer); plan lanes use `planner`.
 > Fallback for any unknown lane is `general-purpose`. Derive the literal directive
 > with `node maestro.mjs spawn-hint --lane <L>` — it also embeds a plan-adherence
-> dispatch prompt (spec-kit: FOLLOW THE PLAN EXACTLY, block-not-guess, surface confusion).
+> dispatch prompt (plan-adherence contract: FOLLOW THE PLAN EXACTLY, block-not-guess, surface confusion).
 
 ### Architecture invariants
 

@@ -1,6 +1,6 @@
 # Maestro — ECC Integration Reference (v9.7, 2026-08-05)
 
-> Everything Claude Code (affaan-m/ECC) cherry-picked into this setup. Files-only copy: **NO ECC hooks installed** — maestro/OMC hooks are the ONLY global hooks (double-fire prevention).
+> Everything Claude Code (affaan-m/ECC) cherry-picked into this setup. Files-only copy: **NO ECC hooks installed** — maestro/OMC hooks are the ONLY global hooks (double-fire prevention). **v9.8:** ECC is no longer a cherry-pick limited to 3 domains — fully adopted as GLOBAL workflow assets (16 ECC workflow skills + 29 ECC commands; see the v9.8 section at the end).
 > Anti-hallucination rule (ai-agent-book): load a skill ONLY when its trigger below matches the task. Never load speculatively.
 
 ## Routing map (trigger → asset)
@@ -132,3 +132,53 @@
 - Copied: 40 skills + 18 agents + 21 commands (curated by deep-selection workflow wf_7d44bb24-7cf)
 - Earlier cherry-pick: 10 flutter/ML agents + 12 domain skills + rules common/dart/python
 - Official Flutter plugin: dart-flutter@dart-flutter (flutter/agent-plugins) installed via marketplace
+
+## v9.8 — Full ECC adoption + team-skills
+
+> v9.8 (2026-08-05) replaces superpowers/OMC wholesale with ECC (affaan-m/ECC). This supersedes the v9.7 cherry-pick framing above: ECC is now the GLOBAL workflow layer, not a 3-domain cherry-pick. 13 superpowers-*/omc-* skill dirs moved to `.deprecated-20260805/` (reversible).
+
+### (a) Lane → ECC mapping (complete)
+
+| superpowers / OMC lane | ECC replacement (v9.8) |
+|---|---|
+| superpowers:brainstorming | `ecc:council` |
+| superpowers:writing-plans | `ecc:blueprint` (+ `ecc:plan-orchestrate` for decomposition) |
+| superpowers:executing-plans | `ecc:plan-orchestrate` |
+| superpowers:deep-research | `ecc:deep-research` + `ecc:research-ops` |
+| superpowers:subagent-driven-development | `ecc:team-agent-orchestration` / `ecc:dynamic-workflow-mode` |
+| superpowers:test-driven-development | `ecc:tdd-workflow` |
+| superpowers:verification-before-completion | `ecc:verification-loop` |
+| superpowers:systematic-debugging | `ecc:agent-introspection-debugging` |
+| superpowers:code-review | ECC commands `/code-review` + `/review-pr` (Flutter: skill `flutter-dart-code-review`) |
+| superpowers:using-superpowers | `ecc:ecc-guide` |
+| superpowers:writing-skills | `ecc:skill-scout` + command `/skill-create` |
+| mattpocock plan-adherence | RULES kept (bite-sized steps, follow plan exactly, block-not-guess) as the **plan-adherence contract** — mattpocock branding dropped |
+| OMC references | "maestro (ECC-driven)"; `.omc/maestro` FILE PATHS unchanged (maestro's own state dir — do not rename) |
+
+### (b) Installed assets — 16 ECC workflow skills + 29 ECC commands (grouped)
+
+- **Orchestration**: skills `team-agent-orchestration`, `dynamic-workflow-mode`; commands `orch-*`, `multi-*`
+- **Learning**: skill `continuous-learning-v2`; commands `learn`, `evolve`, `instinct-*`
+- **Skill-factory**: commands `skill-create`, `skill-scout`, `skill-health`; maestro feature **team-skills** (ECC skill-create superset)
+- **Planning**: skills `blueprint`, `plan-orchestrate`, `plan-canvas`; commands `prp-*`
+- **Flutter extras**: commands `flutter-build`, `flutter-review`
+
+### (c) team-skills pipeline
+
+```
+node maestro.mjs team-skills mine --repo <path>
+  │  deterministic git mining: per-author stats, senior ranking, co-change pairs,
+  │  commit conventions, PR/merge flow
+  ▼
+report + agent brief
+  │  subagent authors the project skill under ECC /skill-create guardrails
+  ▼
+<repo>/.claude/skills/<slug>-senior-patterns/SKILL.md   (project-level team skill)
+  │  inherit-legacy-style enforces (anti style-drift)
+  ▼
+continuous-learning-v2 grows instincts from real usage
+```
+
+### (d) Anti-hallucination rule (unchanged)
+
+Only load ECC assets by the exact listed name above; never invent ECC files, skills, commands, or skill paths.

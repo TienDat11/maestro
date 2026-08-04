@@ -61,10 +61,31 @@ adb wait-for-device shell getprop sys.boot_completed   # -> 1
 # then: mobile-mcp screenshots/taps + dart-mcp-server hot_reload + aibox analyze_image
 ```
 
+## ECC workflow commands (available after setup)
+
+Setup wires ECC (affaan-m/ECC v9.8) skills + commands alongside maestro. Usable from Claude Code:
+
+```
+/skill-create        # scaffold a new skill
+/evolve              # improve a skill from usage
+/learn               # harvest lessons/instincts into memory
+/plan-canvas         # visual plan board
+/code-review         # review the current change
+orch-*               # orch-build-mvp, orch-add-feature, orch-fix-defect, orch-review, orch-refine-code
+```
+
+Maestro's team-skills mining (a superset of `/skill-create`) mines git history per author,
+ranks senior contributors, and authors a project-level skill
+`<repo>/.claude/skills/<slug>-senior-patterns/SKILL.md`:
+
+```bash
+node maestro.mjs team-skills mine --repo <path>
+```
+
 ## Notes
 
 - Hook paths are forward-slash on Windows (backslash gets mangled) — setup enforces this.
-- ECC assets are files-only (no ECC hooks) — maestro/OMC hooks are the only global hooks.
+- ECC assets are files-only (no ECC hooks) — maestro hooks are the only global hooks (ECC hooks intentionally NOT installed).
 - Two different "maestro"s exist: THIS orchestration skill vs mobile.dev Maestro E2E CLI.
   The mobile.dev CLI is not installed by default; if needed, download from its GitHub
   releases (needs a JVM) — do not confuse with `node maestro.mjs`.

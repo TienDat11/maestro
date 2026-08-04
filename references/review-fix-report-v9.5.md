@@ -1,5 +1,7 @@
 # Maestro Skill Review — Fix Report (v9.5)
 
+> v9.8 note: superpowers provider references below were replaced by ECC equivalents in scripts/maestro.mjs; kept for history.
+
 **Session:** 2026-08-03 · Fix từ `maestro-review-report.md` (Opus commander review).
 **Nguồn report:** `D:\chunking\husc-admission-chat-enrollment\maestro-review-report.md`
 **Trạng thái:** 4 BLOCKER đã fix · 8 MAJOR đã fix · 8 MINOR đã fix (2 là sai claim của auditor — không phải bug). + **v9.5b mandatory spec-kit** (đáp ứng feedback "add 2 skills mà plan không dùng thì để làm gì").

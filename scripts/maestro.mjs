@@ -872,12 +872,12 @@ export const SKILL_CATALOG = {
     "mlops-toolkit", "ai-nlp-toolkit", "python-ml",
     "claude-api", "supabase-postgres-best-practices",
   ],
+  // CROSS (v9.8): ECC workflow skills replaced the superpowers-* set.
   CROSS: [
-    "superpowers-writing-plans", "superpowers-brainstorming",
-    "superpowers-test-driven-development", "superpowers-systematic-debugging",
-    "superpowers-requesting-code-review",
-    "superpowers-verification-before-completion",
-    "superpowers-subagent-driven-development",
+    "blueprint", "plan-orchestrate", "council",
+    "tdd-workflow", "agent-introspection-debugging",
+    "verification-loop", "team-agent-orchestration",
+    "dynamic-workflow-mode", "skill-scout", "strategic-compact",
     "webapp-testing", "edge-case-discovery",
     "code-comment-standards", "prompt-leverage",
   ],
@@ -1934,7 +1934,7 @@ function checkTools() {
     const was = !!t.present;
     if (!t.scanPath) { t.present = false; }
     else {
-      // scanPath may be a skill ref like "superpowers:foo", a file path,
+      // scanPath may be a skill ref like "ecc:blueprint", a file path,
       // or a glob-ish path. Probe a few plausible locations.
       const candidates = [
         t.scanPath,
@@ -3413,7 +3413,7 @@ function reviewCmd(args) {
     return;
   }
   if (sub === "twoaxis") {
-    // mattpocock two-axis CODE_REVIEW (E17): Standards+smell / Spec as 2 parallel briefs.
+    // two-axis CODE_REVIEW (E17): Standards+smell / Spec as 2 parallel briefs.
     const f = parseFlags(args.slice(1));
     const base = f.diff || "HEAD";
     print({
@@ -3429,7 +3429,7 @@ function reviewCmd(args) {
           prompt: `Review the diff since ${base} against the originating spec${f.spec ? ` at ${f.spec}` : ""} (issue/PRD). Does the code faithfully implement it? Report findings with file:line. If no spec is found, say 'no spec available' explicitly.`,
         },
       ],
-      note: "Dispatch these 2 briefs as PARALLEL sub-agents (mattpocock two-axis), then aggregate both axes' findings — do not run them in one context.",
+      note: "Dispatch these 2 briefs as PARALLEL sub-agents (two-axis review), then aggregate both axes' findings — do not run them in one context.",
     });
     return;
   }
@@ -3550,7 +3550,7 @@ function planCmd(args) {
     const file = f.file || join(STATE_DIR, "context", `plan-${Date.now()}.md`);
     mkdirSync(dirname(file), { recursive: true });
     const tpl = join(SKILL_ROOT, "templates", "plan-header.md");
-    const header = existsSync(tpl) ? readFileSync(tpl, "utf8") : "# {Feature} Implementation Plan\n\n> **For agentic workers:** REQUIRED SUB-SKILL: Use `superpowers:subagent-driven-development` to implement this plan task-by-task.\n";
+    const header = existsSync(tpl) ? readFileSync(tpl, "utf8") : "# {Feature} Implementation Plan\n\n> **For agentic workers:** REQUIRED SUB-SKILL: Use `ecc:dynamic-workflow-mode` to implement this plan task-by-task.\n";
     // v9.5 (W-13): plan new no longer emits a bare placeholder header. It fills a
     // spec-kit-shaped skeleton from the actual prompt + project facts + routing:
     // goal, user stories, falsifiable acceptance tests, scope/not-doing, steps.
@@ -4026,7 +4026,7 @@ async function briefCmd(args) {
       `## Load your skills FIRST (lead-executor discipline)`,
       `You are the lead executor. Before writing anything, load the skills that fit this task so you work like a specialist, not a generalist:`,
       `1. Run \`node maestro.mjs skills-for "${String(task).replace(/"/g, "'").slice(0, 80)}"\` to get the recommended skill set for this task's domain.`,
-      `2. Invoke the relevant skill(s) via the Skill tool (e.g. a React task → react-best-practices; a Flutter task → the flutter-* skills; a UI task → design-taste-frontend). The cross-cutting skills (superpowers-*) apply to almost everything.`,
+      `2. Invoke the relevant skill(s) via the Skill tool (e.g. a React task → react-best-practices; a Flutter task → the flutter-* skills; a UI task → design-taste-frontend). The cross-cutting ECC workflow skills (blueprint, tdd-workflow, verification-loop, agent-introspection-debugging) apply to almost everything.`,
       `3. THEN execute the task, following the skill's guidance. A skill you loaded but ignored is wasted context.`,
     ] : []),
     ...(wantLadder ? [
@@ -5419,7 +5419,7 @@ function driveCmd(args) {
         advice: "Provide structured --evidence / --evidence-file (worker must prove it), or force with explicit `--pass true` (marks the step unverified)." });
       return;
     }
-    // v9.5 (MANDATORY spec-kit/mattpocock): the PLAN checkpoint node (and
+    // v9.8 (MANDATORY ECC blueprint): the PLAN checkpoint node (and
     // ARCHITECT_PLAN) cannot advance by force — the plan file must exist AND pass
     // the spec-kit gate. `--pass true` is deliberately NOT honored here: spec-kit
     // compliance is the contract. (SYNTHESIS/REVIEW_PLAN share lane PLAN for
@@ -7044,6 +7044,11 @@ switch (sub) {
   case "review": reviewCmd(rest); break;
   case "eval": evalCmd(rest); break;
   case "story": storyCmd(rest); break;
+  case "team-skills": { // v9.8: git-history mining → project-level team skills (ECC skill-create superset)
+    const ts = await import("./team-skills.mjs");
+    await ts.teamSkillsCmd(rest);
+    break;
+  }
   case "audit": auditCmd(); break;
   case "gc": gcCmd(rest); break;
   case "fanout-check": fanoutCheckCmd(rest); break;
@@ -7269,9 +7274,9 @@ switch (sub) {
         'nlp': ['ai-nlp-toolkit', 'python-ml'],
         'react-native': ['react-native-guidelines'],
         'research': ['deep-search', 'hyper-search'],
-        'review': ['superpowers-receiving-code-review'],
-        'testing': ['superpowers-test-driven-development', 'webapp-testing'],
-        'debug': ['superpowers-systematic-debugging'],
+        'review': ['flutter-dart-code-review', 'code-comment-standards'],
+        'testing': ['tdd-workflow', 'webapp-testing'],
+        'debug': ['agent-introspection-debugging'],
       };
       const stackSkills = table[stack] || [];
       let dom = { domains: [], skills: [] };

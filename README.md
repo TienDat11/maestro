@@ -1,6 +1,6 @@
-# Maestro v5.1 — Superpowers Harness Commander
+# Maestro v5.1 — ECC-Driven Orchestration Commander
 
-> Harness toàn cục, tái sử dụng được, bọc mọi skill **superpowers** thành một hệ thống **guides + sensors** mạch lạc. Mục tiêu: kết quả chất lượng cao nhất với **ít token Opus MAIN nhất**, bằng cách giữ **Opus làm commander trong MAIN session** và đẩy **toàn bộ execution xuống Sonnet + Haiku subagents** (verbose output ở lại subagent context).
+> Harness toàn cục, tái sử dụng được, bọc mọi skill **ECC (affaan-m/ECC)** thành một hệ thống **guides + sensors** mạch lạc. Mục tiêu: kết quả chất lượng cao nhất với **ít token Opus MAIN nhất**, bằng cách giữ **Opus làm commander trong MAIN session** và đẩy **toàn bộ execution xuống Sonnet + Haiku subagents** (verbose output ở lại subagent context).
 
 Maestro là một **skill cho Claude Code (CLI)** kèm một CLI Node zero-dependency (`maestro.mjs`) lo phần routing, sensors, state, memory và self-eval một cách deterministic — để commander không "đoán mò" lane hay test command.
 
@@ -53,7 +53,7 @@ Trong Claude Code, gõ `/maestro` — nếu skill hiện ra trong danh sách là
 - **Two Opus gates per flow.** PLAN_GATE (after ARCHITECT_PLAN) and VERIFY_BATCH_GATE (after CODE_REVIEW + sensors). 60% token reduction vs v5.0.
 - **Sonnet = code owner.** Sonnet writes IMPLEMENT/FIX and runs CODE_REVIEW (not verifier-only).
 - **Subagent output contract.** Hard 500-token cap + structured pack (STATUS / LANE / ARTIFACTS / EVIDENCE / NEXT). Longer output writes to `.omc/maestro/context/{lane}-{flowId}-{ts}.md`.
-- **Skill provider swap.** OMC references replaced with superpowers equivalents (the result of a benchmark comparing the OMC `ralplan` workflow vs the superpowers `writing-plans` skill). `omc skill install/list` → `superpowers skill install/list`.
+- **Skill provider swap.** Provider references moved to ECC equivalents (affaan-m/ECC v9.8) — the result of a benchmark comparing the legacy `ralplan` workflow vs the `writing-plans` skill. Lanes now load ECC skills/commands: `ecc:blueprint` (plans), `ecc:council` (brainstorm), `/skill-create` `/evolve` `/learn`; the full mapping lives in the `ecc-guide` skill.
 
 ## What's new in v4.3
 
@@ -86,7 +86,7 @@ Trước khi dùng Maestro, kiểm tra các thành phần sau — nếu thiếu,
 
 | Thành phần | Kiểm tra | Cài đặt |
 |-----------|----------|---------|
-| superpowers skill | `/superpowers:skill list` hoặc `superpowers skill list` | Dùng `/superpowers:skill` hoặc `superpowers skill install <name>` |
+| ECC skills (affaan-m/ECC v9.8) | `ls ~/.claude/skills` | `ecc-guide` skill để dùng; `/skill-create`, `/evolve`, `/learn` commands |
 | Thinking frameworks | `ls ~/.claude/skills/thinking-*` (40 frameworks) | `node scripts/fetch-thinking-frameworks.mjs` |
 | Hook | `node scripts/maestro.mjs hook status` | `node scripts/maestro.mjs hook install` |
 | Init | `ls .claude/` trong project | `node scripts/maestro.mjs init --yes` |

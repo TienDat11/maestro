@@ -5,6 +5,8 @@
 > Thompson-Sampling bandit are the only real-RL pieces; everything else is verbal
 > reflection + structured memory + deterministic gates. Do not call it "RL" loosely.
 
+> ECC alignment: instinct/lesson harvesting maps to the `continuous-learning-v2` skill + `/learn` `/evolve` commands.
+
 ---
 
 ## 1. Worker contracts (`maestro brief`) — anti-hallucination at dispatch

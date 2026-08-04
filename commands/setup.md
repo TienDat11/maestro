@@ -38,4 +38,4 @@ You are executing the Maestro environment setup. The user may pass `--check` to 
 ## Constraints
 - NEVER overwrite existing user settings values — setup.mjs is additive by design; if it reports a conflict, investigate before forcing.
 - Hook command paths MUST use forward slashes on Windows.
-- Do not install ECC hooks (cherry-picked files only) — maestro/OMC hooks are the only global hooks.
+- Do not install ECC hooks (cherry-picked files only) — maestro hooks are the only global hooks (ECC hooks intentionally NOT installed).
