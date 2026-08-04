@@ -1,0 +1,13 @@
+{
+  "name": "maestro",
+  "displayName": "Maestro Orchestrator",
+  "version": "1.0.0",
+  "description": "Sonnet-main + Haiku-executor orchestration for Claude Code: lanes, gates, spawn contract, lessons, knowledge reuse. Optimized for Flutter/mobile, MLOps, AI/NLP. Run /maestro:setup after install.",
+  "author": {
+    "name": "TienDat11"
+  },
+  "homepage": "https://github.com/TienDat11/maestro",
+  "repository": "https://github.com/TienDat11/maestro",
+  "license": "MIT",
+  "keywords": ["orchestration", "flutter", "mobile", "mlops", "nlp", "agents", "workflow"]
+}

@@ -1,0 +1,19 @@
+{
+  "name": "maestro-orchestrator",
+  "version": "1.0.0",
+  "description": "Maestro — Sonnet-main + Haiku-executor orchestration skill for Claude Code. One-command environment setup for Flutter/mobile + MLOps + AI/NLP workflows.",
+  "type": "module",
+  "bin": {
+    "maestro-setup": "bin/install.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node scripts/maestro.test.mjs",
+    "setup": "node scripts/setup.mjs",
+    "verify": "node scripts/setup-verify.mjs"
+  },
+  "keywords": ["claude-code", "orchestration", "flutter", "mlops", "skills", "mcp"],
+  "license": "MIT"
+}

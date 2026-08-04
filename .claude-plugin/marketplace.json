@@ -1,0 +1,19 @@
+{
+  "name": "maestro",
+  "owner": {
+    "name": "TienDat11"
+  },
+  "metadata": {
+    "description": "Maestro orchestration plugin marketplace",
+    "version": "1.0.0"
+  },
+  "plugins": [
+    {
+      "name": "maestro",
+      "source": "./",
+      "description": "Sonnet-main + Haiku-executor orchestration skill. After install run /maestro:setup to wire hooks, MCPs and toolchain.",
+      "version": "1.0.0",
+      "keywords": ["orchestration", "flutter", "mobile", "mlops", "nlp"]
+    }
+  ]
+}

@@ -844,12 +844,13 @@ export const SKILL_CATALOG = {
   ],
   MOBILE: [
     // Flutter-first ordering (v9.7): top-5 cap means the lead skills MUST be
-    // Flutter. flutter-mobile-ops is the entrypoint that orchestrates the rest.
-    "flutter-mobile-ops",
+    // Flutter. flutter-dev-pro is the router entrypoint; the official
+    // dart-flutter plugin (flutter/agent-plugins) supplies dart-* skills.
+    "flutter-dev-pro",
     "flutter-apply-architecture-best-practices", "flutter-api-master",
     "flutter-testing-pro", "flutter-add-integration-test",
     "flutter-build-responsive-layout", "flutter-add-widget-test",
-    "code-review-flutter", "flutter-mcp-guide",
+    "code-review-flutter", "flutter-mcp-guide", "flutter-orchestrator",
     "flutter-setup-declarative-routing", "flutter-use-http-package",
     "flutter-fix-layout-issues", "flutter-implement-json-serialization",
     "flutter-setup-localization", "flutter-runtime-debugging",
@@ -7261,7 +7262,7 @@ switch (sub) {
         'database': ['supabase-postgres-best-practices'],
         'terraform': ['terraform-iac'],
         'design': ['design-taste-frontend', 'frontend-design'],
-        'flutter': ['flutter-mobile-ops', 'flutter-api-master', 'flutter-testing-pro'],
+        'flutter': ['flutter-dev-pro', 'flutter-api-master', 'flutter-testing-pro'],
         'mlops': ['mlops-toolkit', 'python-ml'],
         'nlp': ['ai-nlp-toolkit', 'python-ml'],
         'react-native': ['react-native-guidelines'],
