@@ -7109,14 +7109,14 @@ switch (sub) {
   }
 
   case "skill": {
-    const SKILL_LIST = ['deep-interview','ultrawork','ralph','autopilot','ralplan','sciomc','ultraqa','ultragoal','verify','release','debug'];
+    // v9.8: audit the ECC core workflow skills (superpowers/OMC set fully replaced).
+    const SKILL_LIST = ['blueprint','plan-orchestrate','council','tdd-workflow','verification-loop','agent-introspection-debugging','team-agent-orchestration','dynamic-workflow-mode','continuous-learning-v2','skill-scout','inherit-legacy-style','ecc-guide'];
     const installed = SKILL_LIST.map(s => {
-      const path = join(SKILL_ROOT, '..', s.startsWith('oh-my-') ? s : s);
-      return { name: s, installed: existsSync(path) || existsSync(join(homedir(), '.omc', 'skills', s)) };
+      return { name: s, installed: existsSync(join(homedir(), '.claude', 'skills', s, 'SKILL.md')) };
     });
     const missing = installed.filter(s => !s.installed);
     const status = missing.length === 0 ? 'READY' : 'DEGRADED';
-    const hint = missing.length ? `Missing: ${missing.map(s=>s.name).join(', ')}. Install: /superpowers:skill or superpowers skill install <name>` : 'All superpowers skills present.';
+    const hint = missing.length ? `Missing: ${missing.map(s=>s.name).join(', ')}. Install: copy skills/<name> from github affaan-m/ECC into ~/.claude/skills/ (or re-run node scripts/setup.mjs)` : 'All ECC core workflow skills present.';
     print({ status, installed: installed.map(s=>({name:s.name,installed:s.installed})), missing: missing.map(s=>s.name), hint, grade: status === 'READY' ? 'A' : 'C' });
     break;
   }

@@ -566,7 +566,7 @@ const IS_MAIN = (() => {
 })();
 if (IS_MAIN) {
   const args = process.argv.slice(2); // e.g. ["mine","--repo",...]
-  teamSkillsCmd(args).then((report) => {
+  teamSkillsCmd(args).then(() => {
     // printed inside the subcommands already; exit code already set on errors
   }).catch((err) => {
     print({ ok: false, error: String(err?.stack || err) });

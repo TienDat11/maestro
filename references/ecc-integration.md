@@ -159,7 +159,7 @@
 
 - **Orchestration**: skills `team-agent-orchestration`, `dynamic-workflow-mode`; commands `orch-*`, `multi-*`
 - **Learning**: skill `continuous-learning-v2`; commands `learn`, `evolve`, `instinct-*`
-- **Skill-factory**: commands `skill-create`, `skill-scout`, `skill-health`; maestro feature **team-skills** (ECC skill-create superset)
+- **Skill-factory**: command `skill-create`, skills `skill-scout` + `skill-health`; maestro feature **team-skills** (ECC skill-create superset)
 - **Planning**: skills `blueprint`, `plan-orchestrate`, `plan-canvas`; commands `prp-*`
 - **Flutter extras**: commands `flutter-build`, `flutter-review`
 

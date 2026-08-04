@@ -1,3 +1,5 @@
+> **SUPERSEDED (v9.8, 2026-08-05):** legacy design doc. Live lane→skill mapping lives in `scripts/maestro.mjs` LANES (now ECC: council, blueprint, plan-orchestrate, tdd-workflow, verification-loop, agent-introspection-debugging, team-agent-orchestration, dynamic-workflow-mode, deep-research+research-ops, continuous-learning-v2, ecc-guide). Any `superpowers:*` references below are historical only — do NOT load them; ECC equivalents are installed. See `references/ecc-integration.md` + `references/team-skills.md`.
+
 # PLAN.md — Maestro v8 Control System, Harness, and Learning Upgrade
 
 > **Implementation audience:** Haiku-level executor.

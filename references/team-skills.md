@@ -20,7 +20,7 @@ team actually writes, not just *how often* files change.
 ## 2. Pipeline
 
 ```
-node team-skills mine --repo <path> --commits 200       →  report + brief (JSON: seniors, windows, signals)
+node team-skills mine --repo <path> --commits 200       →  report + brief (JSON: ok/reportPath/briefPath/report)
 agent reads senior diffs (git log --author -p)          →  authors <repo>/.claude/skills/<slug>-senior-patterns/SKILL.md
    + follows /skill-create guardrails (redact, atomic)     (Use-when description, YAML, name=dir)
 node team-skills validate --file <SKILL.md>             →  gate ok:true (else fix + re-run)
@@ -35,64 +35,74 @@ Two trust levels, kept separate:
 ## 3. CLI reference
 
 ```
-# Mine a repo's history → report + authoring brief + skill target (deterministic)
-node <maestro>/scripts/maestro.mjs team-skills mine --repo <path> [--commits 200] [--out <dir>] [--gh]
+# Mine a repo's history → report + authoring brief (deterministic)
+node <maestro>/scripts/maestro.mjs team-skills mine --repo <path> [--commits 200] [--json]
 
 # Validate an authored SKILL.md against the /skill-create guardrails — gate is ok:true
 node <maestro>/scripts/maestro.mjs team-skills validate --file <SKILL.md>
 
-# List generated team skills (optionally scoped to one repo)
-node <maestro>/scripts/maestro.mjs team-skills list [--repo <path>]
+# List generated team skills
+node <maestro>/scripts/maestro.mjs team-skills list
 ```
 
 Flags:
-- `--repo <path>` — required for `mine`; resolved via `git -C <path> rev-parse --show-toplevel`.
+- `--repo <path>` — required for `mine`; must be a git repo (`git rev-parse --is-inside-work-tree`).
 - `--commits N` — history window (default 200). Larger = slower but more stable; `--commits 500` for mature repos.
-- `--out <dir>` — report/brief artifact dir (default `<repo>/.maestro/team-skills/`).
-- `--gh` — optional; with an authenticated `gh` CLI, enriches per-commit windows with real PR metadata (§6).
+- `--json` — compact JSON stdout (no pretty-printing).
+
+Artifacts go to the maestro state dir: `<STATE_DIR>/team-skills/` (default
+`~/.claude/skills/maestro/.omc/maestro/team-skills/`, overridable via `MAESTRO_STATE_DIR`).
 
 ### Emitted JSON (mine)
 
 ```json
 {
   "ok": true,
-  "repo": "C:/path/to/repo",
-  "commitsScanned": 200,
-  "slug": "my-repo",
-  "seniors": ["alice", "bob"],
-  "report": "C:/path/to/repo/.maestro/team-skills/my-repo.json",
-  "brief":  "C:/path/to/repo/.maestro/team-skills/my-repo-brief.md",
-  "skillTarget": "C:/path/to/repo/.claude/skills/my-repo-senior-patterns/SKILL.md"
+  "reportPath": "<STATE>/team-skills/my-repo-report.md",
+  "briefPath":  "<STATE>/team-skills/my-repo-brief.md",
+  "report": {
+    "repo": "C:/path/to/repo",
+    "repoSlug": "my-repo",
+    "analyzedCommits": 200,
+    "dateRange": { "start": "2026-06-01", "end": "2026-08-04" },
+    "authors": [
+      { "author": "Alice", "email": "alice@corp.dev", "commits": 60,
+        "distinctFiles": 120, "conventionalRatio": 0.9,
+        "mergesAuthored": 8, "seniorScore": 87 }
+    ],
+    "commitConventions": { "conventionalRatio": 0.85, "topPrefixes": ["feat", "fix", "refactor"] },
+    "coChanges": [["lib/a.dart", "test/a_test.dart", 12]],
+    "hotFiles": ["lib/main.dart", "pubspec.yaml"],
+    "prFlow": { "merges": 5, "sampleTitles": ["Merge pull request #12 ..."], "styleGuess": "merge-commit|squash|rebase" },
+    "summaryTrimmed": "Alice <alice@corp.dev>: 60 commits, 120 files, seniorScore 87 | ..."
+  }
 }
 ```
 
-Read `report` + `brief`, author, then run `validate --file <skillTarget>`.
+Read `reportPath` + `briefPath`, author the skill, then run `validate --file <new SKILL.md>`.
 
 ## 4. seniorScore formula
 
-Per-author score over the scanned window (all axes min-max normalized to the window's max so the
-top author lands at 1.0):
+Per-author score over the scanned window (each axis min-max normalized to the window's max):
 
 ```
-seniorScore =
-    0.25 * norm(log1p(commits))            # volume — how often they land changes
-  + 0.20 * norm(log1p(uniqueFiles))        # breadth — cross-module familiarity
-  + 0.15 * norm(log1p(addedLines))         # impact — net code added (excludes lockfiles/generated)
-  + 0.15 * norm(log1p(mergeCommits))       # integration — they merge/own the branch, not just commit
-  + 0.10 * norm(activeMonths)              # longevity — span of first..last commit
-  + 0.15 * norm(recencyDecay)              # recency — exp decay on days-since-last-commit
+seniorScore (0-100) =
+    45 * norm(commits)          # volume — how often they land changes
+  + 35 * norm(distinctFiles)    # breadth — cross-module familiarity
+  + 20 * norm(mergesAuthored)   # integration — they own the branch, not just commit
 ```
 
-where `norm(x) = min(1, x / maxAxis)` per axis, and `log1p` tames the long tail of huge diffs.
-Top-3 scorers → `seniors[]`; the #1 author is the **primary pattern source** for the brief.
+where `norm(v) = v / maxAxis` per axis (0 if the max is 0). Top row in `authors` = the
+**primary pattern source** for the brief.
 
 ### Reading the report sections
 
-- `authors` — per-author row: commits, files, ±lines, merges, first/last commit, per-axis score + seniorScore, ranked. Read the *shape*: high commits + low files = specialist; mid everything = glue; high merges = integration owner.
-- `windows` — per senior, commit shas grouped into PR-like windows the brief points at.
-- `signals` — ready-to-cite conventions: dominant commit prefixes, co-changed file clusters (folder A ships with folder B), test-file↔source pairing, config churn.
-- `skillTarget` / `brief` — where to write and what to cover.
-- `skipped` — excluded from scoring: merge commits (merge axis only) and generated files (lockfiles, build output, `*.g.dart`, migrations).
+- `authors` — per-author row: commits, distinct files, conventional-commit ratio, merges authored, seniorScore, ranked. Read the *shape*: high commits + low files = specialist; mid everything = glue; high merges = integration owner.
+- `commitConventions` — dominant prefixes (`feat:`, `fix:`, …) + what fraction of commits follow them.
+- `coChanges` — file pairs that change in the same commit (top clusters, min count 2) → workflow sequences: "when X ships, Y ships too".
+- `hotFiles` — the most-churned files; usually the module map.
+- `prFlow` — merge-commit style guess from the last 50 merge subjects; squash vs rebase inference from merge/commit ratio. Used by the brief to warn about PR-vs-commit attribution (§6).
+- `summaryTrimmed` — inline top-3 authors, for quick scans.
 
 ## 5. Authoring rules (ECC /skill-create guardrails)
 
@@ -123,7 +133,8 @@ wrong and you attribute Alice's work to Bob (or a bot):
   `Co-authored-by:` trailer can recover the real author.
 - **Rebase** — linear history, each commit keeps its original author. Most accurate; trust `Author:`.
 
-**Optional enrichment with `gh` (`--gh`):** real PR metadata beats commit heuristics.
+**Optional enrichment with `gh` (manual, not a flag yet):** real PR metadata beats commit heuristics.
+Run it by hand and feed the output into the authoring pass:
 
 ```bash
 gh pr list --state merged --json title,author,body      # per merged PR in the window
@@ -139,7 +150,7 @@ isn't on GitHub, fall back to commit heuristics above — the pipeline still wor
 | Asset | Role in team-skills |
 |---|---|
 | `/skill-create` | Baseline this feature supersets — same slug derivation, guardrails, output shape, instinct generation. |
-| `skill-scout` | Keep the generated project skill fresh; spot when it rots or duplicates another skill. |
+| `skill-scout` (skill) | Keep the generated project skill fresh; spot when it rots or duplicates another skill. |
 | `/skill-health` | Lint/audit the generated SKILL.md beyond the `validate` gate (frontmatter, discoverability). |
 | `inherit-legacy-style` | **Enforcement** in the target repo: new edits must match the mined conventions (anti style-drift). |
 | `continuous-learning-v2` | Instinct store the mined patterns feed into. |

@@ -15,10 +15,10 @@ You are executing the team-skills pipeline. The user wants senior flows captured
    ```
    This step is deterministic — it ranks authors by seniorScore, splits per-author PR/diff windows, and emits an authoring brief. No model judgment here.
 
-2. Read the emitted paths from the JSON output: `report` (per-author stats + senior ranking) and `brief` (authoring brief). The JSON also returns `seniors`, `skillTarget`, and `slug`.
+2. Read the emitted paths from the JSON output: `reportPath` (markdown report: per-author stats + senior ranking + commit conventions + co-changes) and `briefPath` (the authoring brief). The embedded `report` object carries the data inline (`authors` with `seniorScore`/`firstDate`/`lastDate`, `commitConventions`, `coChanges`, `hotFiles`, `prFlow`).
 
 3. Follow the brief (this is the judgment pass — it needs YOU, not the miner):
-   - Read the senior diffs directly: `git -C "<repo>" log --author "<top author>" -p --since "<first-commit>"` (use the windows the report gives you).
+   - Read the senior diffs directly: `git -C "<repo>" log --author "<top author>" -p --since "<firstDate>"` (dates from the `authors` entries in the report).
    - Author `<repo>/.claude/skills/<slug>-senior-patterns/SKILL.md` following the ECC `/skill-create` guardrail spec (`~/.claude/commands/skill-create.md`):
      - description first triggers "Use when ..." (never a generic summary)
      - YAML frontmatter validated (parses, `name:` matches the directory, non-empty `description:`)
