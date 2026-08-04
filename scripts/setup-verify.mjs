@@ -11,9 +11,9 @@ const SKILL_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const HOME = homedir();
 const WIN = platform() === 'win32';
 const CLAUDE_DIR = process.env.CLAUDE_CONFIG_DIR || join(HOME, '.claude');
-let failed = 0, passed = 0;
+let failed = 0, passed = 0, warned = 0;
 const ok = (m) => { passed++; console.log(`  ✓ ${m}`); };
-const bad = (m, required = true) => { if (required) failed++; console.log(`  ${required ? '✗' : '!'} ${m}`); };
+const bad = (m, required = true) => { if (required) failed++; else warned++; console.log(`  ${required ? '✗' : '!'} ${m}`); };
 const tryRun = (cmd, t = 30000) => { try { return execSync(cmd, { stdio: 'pipe', encoding: 'utf8', timeout: t }).trim(); } catch { return null; } };
 const readJson = (p) => { try { return JSON.parse(readFileSync(p, 'utf8')); } catch { return {}; } };
 
@@ -40,8 +40,8 @@ if (/\\/.test(flat) && WIN) bad('hook paths contain backslashes (must be forward
 // 4. MCP servers
 const cj = readJson(join(HOME, '.claude.json'));
 const mcps = Object.keys(cj.mcpServers || {});
-for (const name of ['aibox', 'playwright']) mcps.includes(name) ? ok(`mcp configured: ${name}`) : bad(`mcp missing: ${name}`);
-for (const name of ['dart-mcp-server', 'mobile-mcp']) mcps.includes(name) ? ok(`mcp configured: ${name}`) : bad(`mcp missing: ${name} (needs Flutter/Android SDK)`, false);
+for (const name of ['playwright']) mcps.includes(name) ? ok(`mcp configured: ${name}`) : bad(`mcp missing: ${name}`);
+for (const name of ['aibox', 'dart-mcp-server', 'mobile-mcp']) mcps.includes(name) ? ok(`mcp configured: ${name}`) : bad(`mcp missing: ${name} (aibox needs AIBOX_API_KEY; others need Flutter/Android SDK)`, false);
 
 // 5. dart mcp-server handshake (only if configured)
 if (mcps.includes('dart-mcp-server')) {
@@ -58,11 +58,12 @@ const flutter = tryRun(WIN ? 'where flutter' : 'which flutter');
 flutter ? ok(`flutter on PATH: ${flutter.split(/\r?\n/)[0]}`) : bad('flutter not on PATH (use full path or add SDK bin to PATH)', false);
 const adb = tryRun(WIN ? 'where adb' : 'which adb');
 adb ? ok('adb present') : bad('adb missing (Android platform-tools)', false);
-const emulatorExe = join(HOME, WIN ? 'AppData/Local/Android/Sdk/emulator/emulator.exe' : 'Android/Sdk/emulator/emulator');
+const androidBase = (process.env.ANDROID_HOME || (WIN ? join(HOME, 'AppData/Local/Android/Sdk') : join(HOME, 'Android/Sdk'))).replace(/\\/g, '/');
+const emulatorExe = join(androidBase, WIN ? 'emulator/emulator.exe' : 'emulator/emulator');
 if (existsSync(emulatorExe)) {
   const avds = tryRun(`"${emulatorExe}" -list-avds`);
   avds && avds.trim() ? ok(`AVDs: ${avds.trim().split(/\r?\n/).join(', ')}`) : bad('no AVD created yet (setup creates Pixel_API35)', false);
 } else bad('emulator not found', false);
 
-console.log(`\nRESULT: ${passed} passed, ${failed} failed`);
+console.log(`\nRESULT: ${passed} passed, ${failed} failed, ${warned} advisory`);
 process.exit(failed ? 1 : 0);

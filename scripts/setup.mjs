@@ -5,15 +5,15 @@
 //
 // Usage:
 //   node scripts/setup.mjs                 # interactive (prompts for keys)
-//   node scripts/setup.mjs --in-session    # called from /maestro:setup: prints
-//                                          # a step-by-step instruction pack instead
-//                                          # of prompting (the session drives it)
+//   node scripts/setup.mjs --in-session    # same as --no-interactive; intended for
+//                                          # /maestro:setup where the session pre-collects
+//                                          # keys as env vars before invoking
 //   node scripts/setup.mjs --no-interactive # use env vars only, never prompt
 //
 // Env vars honored (pre-set = no prompt): AIBOX_API_KEY, ANTHROPIC_BASE_URL,
 // ANTHROPIC_AUTH_TOKEN, HF_TOKEN, WANDB_API_KEY, FLUTTER_SDK, ANDROID_HOME.
 
-import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync, copyFileSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { homedir, platform } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -37,25 +37,41 @@ const fail = (m) => console.log(`  ✗ ${m}`);
 
 // ---------------------------------------------------------------- utils
 function atomicWrite(path, obj) {
-  const tmp = `${path}.maestro-tmp`;
+  if (existsSync(path)) { try { copyFileSync(path, `${path}.maestro.bak`); } catch { /* best effort */ } }
+  const tmp = `${path}.maestro-tmp-${process.pid}`;
   writeFileSync(tmp, JSON.stringify(obj, null, 2));
   renameSync(tmp, path);
 }
 function readJson(path, fallback) {
   if (!existsSync(path)) return fallback;
-  try { return JSON.parse(readFileSync(path, 'utf8')); } catch (e) { warn(`unreadable ${path}: ${e.message}`); return fallback; }
+  // exists but unparseable = REFUSE, never clobber user state (review C2)
+  return JSON.parse(readFileSync(path, 'utf8'));
 }
 const isPlain = (o) => o && typeof o === 'object' && !Array.isArray(o);
 // Additive deep-merge: never delete/overwrite existing user keys.
 function mergeInto(target, patch) {
   for (const k of Object.keys(patch)) {
     if (isPlain(patch[k]) && isPlain(target[k])) mergeInto(target[k], patch[k]);
-    else if (Array.isArray(patch[k])) {
+    else if (Array.isArray(patch[k]) && k !== '__hooks__') {
       target[k] = target[k] || [];
       for (const e of patch[k]) if (!target[k].some((x) => JSON.stringify(x) === JSON.stringify(e))) target[k].push(e);
     } else if (!(k in target)) target[k] = patch[k];
   }
   return target;
+}
+// Hook arrays dedupe by matcher + inner (type,command) — survives timeout drift,
+// key reordering and reinstalls without double-firing (review C3).
+function mergeHooks(settingsHooks, patch) {
+  for (const [event, entries] of Object.entries(patch)) {
+    settingsHooks[event] = settingsHooks[event] || [];
+    for (const entry of entries) {
+      const i = settingsHooks[event].findIndex((x) => x && x.matcher === entry.matcher);
+      if (i < 0) { settingsHooks[event].push(entry); continue; }
+      const inner = settingsHooks[event][i].hooks || [];
+      for (const h of entry.hooks || []) if (!inner.some((y) => y && y.type === h.type && y.command === h.command)) inner.push(h);
+      settingsHooks[event][i].hooks = inner;
+    }
+  }
 }
 async function ask(rl, q, def, required) {
   if (NON_INTERACTIVE) return def ?? '';
@@ -69,20 +85,22 @@ function tryRun(cmd, opts = {}) {
 
 // ---------------------------------------------------------------- toolchain discovery
 function findFlutterSdk() {
-  if (process.env.FLUTTER_SDK && existsSync(join(process.env.FLUTTER_SDK, 'bin'))) return process.env.FLUTTER_SDK;
+  const norm = (p) => p && p.replace(/\\/g, '/').replace(/\/+$/, '');
+  if (process.env.FLUTTER_SDK && existsSync(join(process.env.FLUTTER_SDK, 'bin'))) return norm(process.env.FLUTTER_SDK);
   const exe = WIN ? 'flutter.bat' : 'flutter';
   const onPath = tryRun(WIN ? 'where flutter' : 'which flutter');
-  if (onPath) { const p = onPath.split(/\r?\n/)[0]; const d = resolve(dirname(p), '..'); if (existsSync(join(d, 'bin', exe))) return d; }
+  if (onPath) { const p = onPath.split(/\r?\n/)[0]; const d = resolve(dirname(p), '..'); if (existsSync(join(d, 'bin', exe))) return norm(d); }
   const guesses = WIN
     ? ['D:/Flutter/FlutterSDK', 'D:/flutter/FlutterSDK', 'C:/flutter', 'C:/src/flutter', join(HOME, 'flutter')]
     : [join(HOME, 'flutter'), '/opt/flutter', '/usr/local/flutter'];
-  for (const g of guesses) if (existsSync(join(g, 'bin', exe))) return g.replace(/\\/g, '/');
+  for (const g of guesses) if (existsSync(join(g, 'bin', exe))) return norm(g);
   return null;
 }
 function findAndroidSdk() {
-  if (process.env.ANDROID_HOME && existsSync(process.env.ANDROID_HOME)) return process.env.ANDROID_HOME.replace(/\\/g, '/');
+  const norm = (p) => p.replace(/\\/g, '/').replace(/\/+$/, '');
+  if (process.env.ANDROID_HOME && existsSync(process.env.ANDROID_HOME)) return norm(process.env.ANDROID_HOME);
   const g = WIN ? join(HOME, 'AppData/Local/Android/Sdk') : join(HOME, 'Android/Sdk');
-  return existsSync(g) ? g.replace(/\\/g, '/') : null;
+  return existsSync(g) ? norm(g) : null;
 }
 
 // ---------------------------------------------------------------- main
@@ -129,11 +147,12 @@ async function main() {
   if (AUTH_TOKEN) envPatch.ANTHROPIC_AUTH_TOKEN = AUTH_TOKEN;
   for (const [k, v] of Object.entries(envPatch)) if (!(k in settings.env)) settings.env[k] = v;
   const hookRoot = SKILL_ROOT.replace(/\\/g, '/'); // forward-slash: Windows backslash paths get mangled
-  const hookEntry = (file, timeout) => ({ matcher: '', hooks: [{ type: 'command', command: `node ${hookRoot}/hooks/${file}`, timeout }] });
+  const hookCmd = (file) => `node "${hookRoot}/hooks/${file}"`; // quoted: home paths with spaces (review C1)
+  const hookEntry = (file, timeout) => ({ matcher: '', hooks: [{ type: 'command', command: hookCmd(file), timeout }] });
   settings.hooks = settings.hooks || {};
-  mergeInto(settings.hooks, {
-    PreToolUse: [{ matcher: 'Read|Glob|Grep|Bash|Agent|Task|Edit|Write|MultiEdit|NotebookEdit', hooks: [{ type: 'command', command: `node ${hookRoot}/hooks/PreToolUse.mjs`, timeout: 5 }] }],
-    PostToolUse: [{ matcher: 'Bash|Read|Write|Edit|MultiEdit|NotebookEdit', hooks: [{ type: 'command', command: `node ${hookRoot}/hooks/PostToolUse.mjs`, timeout: 5 }] }],
+  mergeHooks(settings.hooks, {
+    PreToolUse: [{ matcher: 'Read|Glob|Grep|Bash|Agent|Task|Edit|Write|MultiEdit|NotebookEdit', hooks: [{ type: 'command', command: hookCmd('PreToolUse.mjs'), timeout: 5 }] }],
+    PostToolUse: [{ matcher: 'Bash|Read|Write|Edit|MultiEdit|NotebookEdit', hooks: [{ type: 'command', command: hookCmd('PostToolUse.mjs'), timeout: 5 }] }],
     PreCompact: [hookEntry('PreCompact.mjs', 10)],
     SessionStart: [hookEntry('SessionStart.mjs', 10)],
   });
@@ -172,12 +191,14 @@ async function main() {
   log('\n[4/6] official dart-flutter plugin');
   const claudeCli = tryRun(WIN ? 'where claude' : 'which claude');
   if (claudeCli) {
-    if (!String(tryRun('claude plugin marketplace list') || '').includes('dart-flutter')) {
+    let listed = String(tryRun('claude plugin list', 120000) || '');
+    if (!listed.includes('dart-flutter')) {
       tryRun('claude plugin marketplace add flutter/agent-plugins', { timeout: 180000 });
+      tryRun('claude plugin install dart-flutter@dart-flutter', { timeout: 180000 });
+      listed = String(tryRun('claude plugin list', 120000) || '');
     }
-    const installed = tryRun('claude plugin list') || '';
-    if (!installed.includes('dart-flutter')) tryRun('claude plugin install dart-flutter@dart-flutter', { timeout: 180000 });
-    ok('dart-flutter plugin ensured (official Flutter skills + dart MCP)');
+    if (listed.includes('dart-flutter')) ok('dart-flutter plugin installed (official Flutter skills + dart MCP)');
+    else warn('dart-flutter plugin install did not stick — run `claude plugin install dart-flutter@dart-flutter` manually');
   } else warn('claude CLI not on PATH — run `claude plugin marketplace add flutter/agent-plugins && claude plugin install dart-flutter@dart-flutter` manually');
 
   // 5) Android toolchain: AVD + licenses
@@ -191,7 +212,10 @@ async function main() {
       const avdmanager = `${ANDROID_SDK}/cmdline-tools/latest/bin/avdmanager${WIN ? '.bat' : ''}`;
       if (existsSync(sdkmanager) && existsSync(avdmanager)) {
         log('  creating system image + AVD Pixel_API35 (one-time, can take minutes)...');
-        tryRun(`"${sdkmanager}" "system-images;android-35;google_apis_playstore;x86_64"`, { timeout: 600000 });
+        // arg-array spawn + piped 'y' answers the license prompt (review H2/L2)
+        const lic = spawnSync(WIN ? 'cmd' : 'sh', WIN ? ['/c', `"${sdkmanager}" --licenses`] : ['-c', `"${sdkmanager}" --licenses`], { input: 'y\ny\ny\ny\ny\n', encoding: 'utf8', timeout: 300000 });
+        const img = spawnSync(WIN ? 'cmd' : 'sh', WIN ? ['/c', `"${sdkmanager}" "system-images;android-35;google_apis_playstore;x86_64"`] : ['-c', `"${sdkmanager}" "system-images;android-35;google_apis_playstore;x86_64"`], { input: 'y\n', encoding: 'utf8', timeout: 600000 });
+        if (img.status !== 0) warn(`sdkmanager exited ${img.status} — check system image manually`);
         const r = spawnSync(WIN ? 'cmd' : 'sh', WIN ? ['/c', `echo no | "${avdmanager}" create avd -n Pixel_API35 -k "system-images;android-35;google_apis_playstore;x86_64" -d pixel --force`] : ['-c', `echo no | "${avdmanager}" create avd -n Pixel_API35 -k "system-images;android-35;google_apis_playstore;x86_64" -d pixel --force`], { encoding: 'utf8' });
         if (r.status === 0) ok('AVD Pixel_API35 created'); else warn('AVD creation failed — create manually (see references/flutter-mobile.md)');
       } else warn('cmdline-tools missing — install via Android Studio SDK Manager');

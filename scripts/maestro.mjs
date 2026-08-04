@@ -845,7 +845,8 @@ export const SKILL_CATALOG = {
   MOBILE: [
     // Flutter-first ordering (v9.7): top-5 cap means the lead skills MUST be
     // Flutter. flutter-dev-pro is the router entrypoint; the official
-    // dart-flutter plugin (flutter/agent-plugins) supplies dart-* skills.
+    // dart-flutter@dart-flutter plugin (flutter/agent-plugins) supplies 12
+    // dart-* + 10 flutter-* official skills.
     "flutter-dev-pro",
     "flutter-apply-architecture-best-practices", "flutter-api-master",
     "flutter-testing-pro", "flutter-add-integration-test",
@@ -884,14 +885,14 @@ export const SKILL_CATALOG = {
 // Domain detection rules — first-match-wins per domain; CROSS always appended.
 const DOMAIN_RULES = [
   { domain: "FE",     re: /\b(react|next\.?js|tailwind|css|html|landing page|frontend|frontend-design|web design|web app|webapp|ui\b|ux\b|component|widget|styled|theme|dataviz|data viz|chart|dashboard|visualization)\b/i },
-  { domain: "MOBILE", re: /\b(flutter|react native|react-native|ios|android|mobile app|mobile|dart|expo|swift|kotlin)\b/i },
+  { domain: "MOBILE", re: /\b(flutter|react native|react-native|ios|android|mobile app|mobile|dart|expo|swift|kotlin|pubspec|widget)\b/i },
   { domain: "BE",     re: /\b(api|backend|server|endpoint|database|sql|postgres|fastapi|spring|golang|go lang|python|graphql|rest|grpc|microservice|service layer|dao|orm)\b/i },
   { domain: "CLOUD",  re: /\b(cloud|aws|gcp|azure|cloudformation|s3|lambda|serverless|kms|iam role|bucket|ec2|cloud run|cloud function)\b/i },
   { domain: "DEVOPS", re: /\b(docker|kubernetes|k8s|ci\/cd|ci ?\/ ?cd|pipeline|jenkins|github actions|gitlab ci|deployment workflow|helm chart|argocd)\b/i },
   { domain: "INFRA",  re: /\b(terraform|infrastructure|infra\b|provisioning|pulumi|ansible|hcl\b|state file)\b/i },
   // ML domain (v9.7): MLOps + AI/NLP. "mobile"/"flutter" still route MOBILE,
   // so an ML+mobile prompt simply gets BOTH domains (correct).
-  { domain: "ML",     re: /\b(mlops|machine learning|ml pipeline|nlp\b|llms?\b|language model|transformers?|pytorch|tensorflow|hugging ?face|fine-?tun\w*|embeddings?|vector ?dbs?|rag\b|retrieval augmented|model training|model serving|inference|langchain|llamaindex|llama\.cpp|ollama|vllm|prompt engineering|distillation|quantiz\w+)\b/i },
+  { domain: "ML",     re: /\b(mlops|machine learning|ml pipeline|nlp\b|llms?\b|language model|transformers?|pytorch|tensorflow|hugging ?face|fine-?tun\w*|embeddings?|vector ?dbs?|retrieval augmented|rag (system|pipeline|retrieval)|model training|training run|model serving|model registry|experiment tracking|inference|langchain|llamaindex|llama\.cpp|ollama|vllm|prompt engineering|distillation|quantiz\w+|wandb|mlflow|rerank\w*|tokenizer|hyperparameter)\b/i },
 ];
 
 // detectDomains(prompt) — pure: returns array of matched domain keys. CROSS is

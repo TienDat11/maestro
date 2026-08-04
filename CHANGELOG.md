@@ -1,5 +1,49 @@
 # Changelog
 
+## v9.7 (2026-08-05) — Flutter/mobile + MLOps + AI/NLP focus, ECC integration, one-command packaging
+
+### Domain focus
+- Operator focus narrowed to 3 domains: **mobile Flutter**, **MLOps**, **AI/NLP**.
+- `SKILL_CATALOG.MOBILE` reordered Flutter-first; new router entrypoint `flutter-dev-pro`
+  (top-5 auto-load cap now serves flutter-apply-architecture / flutter-api-master /
+  flutter-testing-pro / flutter-add-integration-test instead of react-native-guidelines).
+- New first-class **ML domain** in `DOMAIN_RULES` + `SKILL_CATALOG` (mlops/nlp/llm/pytorch/
+  embeddings/rag/... regex) with `mlops-toolkit` + `ai-nlp-toolkit` + `python-ml` lead skills.
+- `skills inject` stack table: flutter row expanded; mlops/nlp rows added.
+
+### Flutter/mobile wiring (references/flutter-mobile.md)
+- Flutter SDK upgraded 3.22.3 → 3.44.8 (Dart 3.12.2); AVD `Pixel_API35` created + tuned
+  (4GB RAM / 4 cores / 8GB disk).
+- MCP stack wired global: official **dart-mcp-server** (bundled Dart, FLUTTER_SDK pinned —
+  live-verified 13 baseline tools; run_tests/launch_app are CLI territory), **mobile-mcp**
+  (@mobilenext/mobile-mcp v1.0.0, 23 ADB tools, ANDROID_HOME parameterized), Context7 +
+  DeepWiki promoted from project scope, aibox/playwright retained.
+- Official **dart-flutter@dart-flutter** plugin installed (flutter/agent-plugins marketplace:
+  12 dart-* + 10 flutter-* official skills + opt-in Stop hooks).
+- Layered E2E strategy: widget test → integration_test on emulator → mobile-mcp screenshot +
+  aibox analyze_image (VISION_VERIFY lane). ONE primary screenshot channel rule.
+
+### ECC integration (references/ecc-integration.md)
+- affaan-m/ECC (67 agents / 281 skills / 94 commands) curated by deep-selection workflow:
+  40 skills + 18 agents + 21 commands copied (0 collisions), **files-only, NO ECC hooks**
+  (maestro/OMC hooks remain the only global hooks — double-fire prevention).
+- Mechanisms copied reference-only to ~/.claude/ecc-mechanisms/ (plan-canvas, gateguard,
+  session-memory-lifecycle, mcp-health-check, cost-tracker, project-stack-mappings).
+- Anti-hallucination load rule documented: trigger-matched loading only (ai-agent-book).
+
+### Packaging — one-command environment reproduction
+- `package.json` + `bin/install.mjs` → `npx -y github:TienDat11/maestro`.
+- `scripts/setup.mjs`: idempotent additive merge (settings.json env+hooks, ~/.claude.json
+  mcpServers), Flutter/Android SDK autodiscovery, AVD creation, official plugin install,
+  secrets-only prompts (AIBOX_API_KEY required; HF/W&B/gateway optional).
+- `scripts/setup-verify.mjs`: pass/fail gate (hooks, MCPs, dart-mcp handshake, AVD, doctor).
+  Reference machine: **14 passed, 0 failed**.
+- Claude Code plugin metadata (`.claude-plugin/plugin.json` + `marketplace.json`) and
+  `/maestro:setup` command (`commands/setup.md`).
+
+### Tests
+- 128/128 green; `setup-verify` 14/0; doctor MAESTRO READY.
+
 ## v5.1.0 (2026-07-04)
 
 ### Architecture shift — Opus-main + subagent-isolation

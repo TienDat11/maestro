@@ -34,6 +34,11 @@ Rules:
   introspection; mobile-mcp for device interaction + screenshots.
 - ONE primary screenshot channel per project: mobile-mcp `mobile_take_screenshot`
   for the agent E2E loop; `flutter drive` + onScreenshot only inside tests.
+- mobile-mcp `device` param = **AVD name (`Pixel_API35`)**, NOT the adb serial
+  (`emulator-5554` is for `flutter -d` / `flutter test integration_test -d`).
+  Get it from `mobile_list_available_devices`. Verified live 2026-08-05.
+- `mobile_save_screenshot` writes only to cwd/temp (server sandbox) — save to temp
+  then read, or use `mobile_take_screenshot` for inline base64.
 
 ## 3. Layered E2E strategy (fast → slow)
 

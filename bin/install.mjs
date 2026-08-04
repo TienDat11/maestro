@@ -10,6 +10,7 @@ import { spawnSync } from 'node:child_process';
 
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DEST = join(homedir(), '.claude', 'skills', 'maestro');
+const COPY_FILTER = (s) => !/[\\/](\.omc|\.git|node_modules)([\\/]|$)/.test(s);
 
 console.log('== Maestro installer ==');
 console.log(`source: ${SRC}`);
@@ -17,13 +18,11 @@ console.log(`source: ${SRC}`);
 // If running from an npx temp copy, replicate to the stable skills dir.
 if (resolve(SRC) !== resolve(DEST)) {
   if (existsSync(DEST)) {
-    console.log(`maestro already present at ${DEST} — updating scripts/hooks/skills (state preserved)`);
-    for (const part of ['scripts', 'hooks', 'references', 'templates', 'skills', 'maestro.mjs', 'SKILL.md', 'package.json', 'commands']) {
-      try { cpSync(join(SRC, part), join(DEST, part), { recursive: true, force: true }); } catch { /* optional part */ }
-    }
+    console.log(`maestro already present at ${DEST} — updating (full tree, state preserved via filter)`);
+    cpSync(SRC, DEST, { recursive: true, force: true, filter: COPY_FILTER });
   } else {
     mkdirSync(dirname(DEST), { recursive: true });
-    cpSync(SRC, DEST, { recursive: true, filter: (s) => !/[\\/](\.omc|\.git|node_modules)([\\/]|$)/.test(s) });
+    cpSync(SRC, DEST, { recursive: true, filter: COPY_FILTER });
     console.log(`installed maestro to ${DEST}`);
   }
 }

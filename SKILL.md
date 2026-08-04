@@ -415,7 +415,7 @@ Nay giup user hieu qua trinh ra quyet dinh cua AI: Sonnet lap ke hoach, Haiku th
 
 ## 12. References
 
-Maestro content is organized across 7 reference files for progressive disclosure. Read SKILL.md first for architecture and activation, then consult references for detail.
+Maestro content is organized across reference files for progressive disclosure. Read SKILL.md first for architecture and activation, then consult references for detail.
 
 | Topic | File |
 |-------|------|
@@ -430,5 +430,6 @@ Maestro content is organized across 7 reference files for progressive disclosure
 | **v9.5 fix report** (review report → đã fix: verify-return case/stdin, drive-done evidence gate, step-grade cap + policy, router VI, spawn preflight, knowledge floor, plan new, ghost commands, git force-branch) | `references/review-fix-report-v9.5.md` |
 | **Flutter / mobile playbook** (toolchain paths, dart-mcp + mobile-mcp stack, layered E2E, lane wiring, Flutter do-not rules, reproducible setup) | `references/flutter-mobile.md` |
 | **ECC integration** (cherry-picked skills/agents/commands routing map, mechanisms, anti-hallucination load rules, provenance) | `references/ecc-integration.md` |
+| Threat model | `references/threat-model.md` |
 
 When runtime behavior and documentation disagree, runtime (scripts/maestro.mjs) wins. Documentation mirrors tested behavior. Stale lessons or artifacts never override current user requirements or executable proof.
