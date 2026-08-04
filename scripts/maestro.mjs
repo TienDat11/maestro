@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// maestro.mjs — deterministic harness CLI for the OMC "maestro" skill.
+// maestro.mjs — deterministic harness CLI for the ECC-driven "maestro" skill.
 // Zero dependencies, ESM, cross-platform (Windows/macOS/Linux).
 //
 // Subcommands:
@@ -178,75 +178,76 @@ export function validateStructuredPack(text) {
 
 // ---------------------------------------------------------------------------
 // Lane definitions: the single source of truth shared with SKILL.md.
-// Each lane maps to OMC skill(s), a default execution tier, and whether the
-// commander (Opus) must gate the result before proceeding.
+// Each lane maps to ECC skill(s) (affaan-m/ECC — v9.8: superpowers fully
+// replaced), a default execution tier, and whether the commander must gate
+// the result before proceeding.
 // ---------------------------------------------------------------------------
 const LANES = {
   INTERVIEW: {
-    skill: "superpowers:brainstorming",
+    skill: "ecc:council",
     purpose: "Disambiguate a vague idea into a spec via Socratic rounds. Haiku interviews.",
     execTier: "haiku",
     commanderGate: true,
     loop: false,
   },
   GOAL: {
-    skill: "superpowers:writing-plans",
+    skill: "ecc:blueprint",
     purpose: "Track durable, ordered goals across sessions.",
     execTier: "sonnet",
     commanderGate: true,
     loop: true,
   },
   PLAN: {
-    skill: "superpowers:writing-plans",
+    skill: "ecc:blueprint + ecc:plan-orchestrate",
     purpose: "Produce a consensus plan (Planner -> Architect -> Critic) before any build. Sonnet dispatches Opus subagents.",
     execTier: "sonnet",      // Sonnet dispatches Opus (planner/architect/critic) as subagents
     commanderGate: true,
     loop: false,
   },
   RESEARCH: {
-    skill: "superpowers:deep-research",
+    skill: "ecc:deep-research + ecc:research-ops",
     purpose: "Evidence-driven research with findings/figures/report. Haiku with 1M context + native vision/web.",
     execTier: "haiku",
     commanderGate: true,
     loop: true,
   },
   BUILD: {
-    skill: "superpowers:subagent-driven-development",
+    skill: "ecc:team-agent-orchestration",
     purpose: "Parallel execution waves for well-scoped implementation. Haiku executes.",
     execTier: "haiku",
     commanderGate: true,
     loop: false,
   },
   BUILD_PERSIST: {
-    skill: "superpowers:test-driven-development",
+    skill: "ecc:tdd-workflow",
     purpose: "Persistent boulder loop until a PRD is fully complete + verified. Haiku executes.",
     execTier: "haiku",
     commanderGate: true,
     loop: true,
   },
   BUILD_AUTO: {
-    skill: "superpowers:writing-plans",
+    skill: "ecc:blueprint",
     purpose: "Full 5-phase pipeline from idea to verified code. Haiku executes.",
     execTier: "haiku",
     commanderGate: true,
     loop: true,
   },
   QA: {
-    skill: "superpowers:test-driven-development",
+    skill: "ecc:tdd-workflow",
     purpose: "Run gate: sensors --run, report PASS/FAIL. Sonnet runs the gate; Haiku fixes.",
     execTier: "sonnet",
     commanderGate: true,
     loop: true,
   },
   VERIFY: {
-    skill: "superpowers:verification-before-completion",
+    skill: "ecc:verification-loop",
     purpose: "One-shot evidence check that work actually does what was claimed. Sonnet verifies.",
     execTier: "sonnet",
     commanderGate: true,
     loop: false,
   },
   DEBUG: {
-    skill: "superpowers:systematic-debugging",
+    skill: "ecc:agent-introspection-debugging",
     purpose: "DIAGNOSIS ONLY — find the root cause + the exact fix location. Produces a hypothesis, NOT an edit. Haiku diagnoses.",
     execTier: "haiku",
     commanderGate: false,
@@ -255,7 +256,7 @@ const LANES = {
     loop: false,
   },
   FIX: {
-    skill: "superpowers:test-driven-development",
+    skill: "ecc:tdd-workflow",
     purpose: "Apply a fix from a completed diagnosis. Haiku implements the minimal fix; Sonnet verifies.",
     execTier: "haiku",
     commanderGate: true,
@@ -263,14 +264,14 @@ const LANES = {
     loop: false,
   },
   RELEASE: {
-    skill: "superpowers:verification-before-completion",
+    skill: "ecc:verification-loop + ecc:git-workflow",
     purpose: "Version bump, tag, push, publish with CI/registry gates.",
     execTier: "haiku",
     commanderGate: true,
     loop: false,
   },
   HEAVY: {
-    skill: "superpowers:subagent-driven-development",
+    skill: "ecc:dynamic-workflow-mode",
     purpose: "High-volume plan-following execution that needs huge context but little novel reasoning (bulk edits, mass scans, multimodal checks) — runs on the cheap 1M-context tier.",
     execTier: "haiku",
     commanderGate: true,
@@ -299,14 +300,14 @@ const LANES = {
   },
 
   // ---------------------------------------------------------------------------
-  // v5.1 explicit lane names. Each maps to a superpowers skill (where applicable)
+  // v5.1 explicit lane names. Each maps to an ECC skill (where applicable)
   // and carries the new execTier / commanderGate semantics:
   //   - ARCHITECT_PLAN / PLAN_GATE / VERIFY_BATCH_GATE / LESSON_WRITE run on opus.
   //   - IMPLEMENT / DEBUG_DIAG / FIX / CODE_REVIEW run on sonnet (code owner).
   //   - DISCOVERY / DEEP_RESEARCH / WRITE_TESTS / HEAVY / MECHANICAL run on haiku.
   // ---------------------------------------------------------------------------
   ARCHITECT_PLAN: {
-    skill: "superpowers:writing-plans",
+    skill: "ecc:blueprint",
     // FIX v9.6 (M-01): docs call this lane "Sonnet (inline)"; the runtime said opus.
     // Opus is escalation-only in v6 — the machine contract now matches the docs.
     purpose: "Write plan from research + user intent. Sonnet commander inline (opus only via --escalated).",
@@ -322,14 +323,14 @@ const LANES = {
     loop: false,
   },
   DEEP_RESEARCH: {
-    skill: "superpowers:deep-research",
+    skill: "ecc:deep-research + ecc:research-ops",
     purpose: "Multi-source research with citations. Haiku subagent + exa/web_search.",
     execTier: "haiku",
     commanderGate: true,
     loop: false,
   },
   IMPLEMENT: {
-    skill: "superpowers:subagent-driven-development",
+    skill: "ecc:dynamic-workflow-mode",
     purpose: "Execute the plan node by node (lead executor). Haiku implements; handoff to CODE_REVIEW.",
     execTier: "haiku",
     commanderGate: true,
@@ -338,7 +339,7 @@ const LANES = {
     loop: false,
   },
   DEBUG_DIAG: {
-    skill: "superpowers:systematic-debugging",
+    skill: "ecc:agent-introspection-debugging",
     purpose: "Diagnosis only — root cause + exact fix location. Sonnet subagent; handoff to FIX.",
     execTier: "sonnet",
     commanderGate: false,
@@ -347,35 +348,35 @@ const LANES = {
     loop: false,
   },
   CODE_REVIEW: {
-    skill: "superpowers:code-review",
+    skill: "(commands: code-review / review-pr; flutter: flutter-dart-code-review)",
     purpose: "Review diff vs plan spec. Sonnet code-owner; Opus aggregates at VERIFY_BATCH_GATE.",
     execTier: "sonnet",
     commanderGate: false,
     loop: true,
   },
   WRITE_TESTS: {
-    skill: "superpowers:test-driven-development",
+    skill: "ecc:tdd-workflow",
     purpose: "Write tests from plan spec. Haiku subagent.",
     execTier: "haiku",
     commanderGate: false,
     loop: false,
   },
   VERIFY_BATCH_GATE: {
-    skill: "superpowers:verification-before-completion",
+    skill: "ecc:verification-loop",
     purpose: "Sonnet commander inline gate: read review pack + sensor tail, return ACCEPT / BOUNCE / ESCALATE (opus only via --escalated).",
     execTier: "sonnet",
     commanderGate: true,
     loop: true,
   },
   PLAN_GATE: {
-    skill: "superpowers:verification-before-completion",
+    skill: "ecc:verification-loop",
     purpose: "Sonnet commander inline gate: read plan file, return APPROVE / REVISE / REJECT (opus only via --escalated).",
     execTier: "sonnet",
     commanderGate: true,
     loop: true,
   },
   LESSON_WRITE: {
-    skill: "superpowers:using-superpowers",
+    skill: "ecc:continuous-learning-v2",
     purpose: "Write lesson to lessons.json. Sonnet commander inline (opus only via --escalated).",
     execTier: "sonnet",
     commanderGate: true,
@@ -4872,7 +4873,7 @@ function subagentTypeForLane(lane) {
 }
 
 // v9.4 — the dispatch prompt a commander should embed when spawning. Spec-kit /
-// mattpocock plan-adherence: bite-sized steps, follow the plan EXACTLY, run
+// Plan-adherence contract: bite-sized steps, follow the plan EXACTLY, run
 // verifications, block-not-guess, surface confusion. Kept tight so a small main
 // model can copy it verbatim into Agent(prompt:).
 function dispatchPromptForLane(lane, task, extra = {}) {
@@ -4881,15 +4882,15 @@ function dispatchPromptForLane(lane, task, extra = {}) {
   const files = extra.files || "<exact files this worker may touch>";
   const accept = extra.accept || "<testable acceptance criteria — your work is judged against these>";
   const notdoing = extra.notdoing || "";
-  // v9.5 (MANDATORY spec-kit/mattpocock): a plan-writing lane MUST load the two
-  // plan skills before authoring — this is not optional. `plan new` is the only
+  // v9.8 (MANDATORY ECC blueprint): a plan-writing lane MUST load the ECC plan
+  // skills before authoring — this is not optional. `plan new` is the only
   // sanctioned path and `plan review` is the gate.
   const isPlanLane = lane === "PLAN" || lane === "ARCHITECT_PLAN";
   const skillBlock = isPlanLane
     ? [
-        `MANDATORY — you are authoring a PLAN, so you MUST load both plan skills BEFORE writing anything:`,
-        `1. Read C:/Users/ADMIN/.claude/skills/superpowers/writing-plans/SKILL.md (spec-kit: constitution gate, user stories, interfaces, falsification).`,
-        `2. Apply mattpocock plan-adherence: bite-sized tasks, every task has a falsifiable test, follow the plan EXACTLY when executing.`,
+        `MANDATORY — you are authoring a PLAN, so you MUST load both ECC plan skills BEFORE writing anything:`,
+        `1. Read C:/Users/ADMIN/.claude/skills/blueprint/SKILL.md (ECC blueprint: one-line objective → step-by-step construction plan, self-contained context briefs, adversarial review gate, dependency graph).`,
+        `2. Read C:/Users/ADMIN/.claude/skills/plan-orchestrate/SKILL.md (ECC: decompose the plan into steps + per-step agent chain). Plan-adherence: bite-sized tasks, every task has a falsifiable test, follow the plan EXACTLY when executing.`,
         `3. Generate the plan ONLY via: node maestro.mjs plan new "<task>" — then fill every {template}. Do NOT hand-write a plan file.`,
         `4. The gate is: node maestro.mjs plan review <file> MUST return score:"PASS" before the plan is usable.`,
       ]
